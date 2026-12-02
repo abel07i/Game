@@ -806,7 +806,7 @@ export default function App() {
             playersCountLabel: "ተጫዋቾች",
             entryBtnLabel: "መግቢያ",
             liveLabel: "ክፍት",
-            waitLabel: "በጥ",
+            waitLabel: "በመጠበቅ",
             prizeCol: "ሽልማት",
             playersCol: "ተጫዋቾች",
             perPlayerCol: "የአንድ ሰው ዋጋ",
