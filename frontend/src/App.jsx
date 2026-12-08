@@ -2231,8 +2231,8 @@ export default function App() {
     const handleShareInviteLink = async () => {
         if (!userInviteLink) return;
         const shareText = language === 'am'
-            ? `Fast Ekub ይቀላቀሉ! የጋበዟቸው ጓደኞች ባሸነፉ ቁጥር 1% የህይወት ዘመን ኮሚሽን ያግኙ: ${userInviteLink}`
-            : `Join me on Fast Ekub! Earn 1% on every winning payout your invited friends win: ${userInviteLink}`;
+            ? 'ይጫወቱ፣ ያጋሩ፣ አብረው ያሸንፉ! Fast Ekubን አሁኑኑ ይቀላቀሉ፤ የጋበዟቸው ጓደኞች ባሸነፉ ቁጥር እርስዎም 1% የማይቋረጥ ገቢ ሁልጊዜም ያገኛሉ!'
+            : 'Play, share, and win together! Join Fast Ekub now — earn 1% lifetime commission on every winning payout your invited friends win!';
         if (navigator.share) {
             try {
                 await navigator.share({ title: 'Fast Ekub', text: shareText, url: userInviteLink });
@@ -2242,7 +2242,7 @@ export default function App() {
             }
         }
         try {
-            await navigator.clipboard.writeText(userInviteLink);
+            await navigator.clipboard.writeText(`${shareText} ${userInviteLink}`);
             showToast(t('inviteLinkCopied'));
         } catch { }
     };
@@ -2250,8 +2250,8 @@ export default function App() {
     const handleTelegramShare = () => {
         if (!userInviteLink) return;
         const shareText = language === 'am'
-            ? `Fast Ekub ይቀላቀሉ እና በየቀኑ በቴሌብር ገንዘብ ያሸንፉ! ጓደኞችዎ ባሸነፉ ቁጥር 1% የህይወት ዘመን ኮሚሽን ያግኙ: ${userInviteCode}`
-            : `Join me on Fast Ekub and win daily cash jackpots with Telebirr! Earn 1% on every winning payout your invited friends win: ${userInviteCode}`;
+            ? 'ይጫወቱ፣ ያጋሩ፣ አብረው ያሸንፉ! Fast Ekubን አሁኑኑ ይቀላቀሉ፤ የጋበዟቸው ጓደኞች ባሸነፉ ቁጥር እርስዎም 1% የማይቋረጥ ገቢ ሁልጊዜም ያገኛሉ!'
+            : 'Play, share, and win together! Join Fast Ekub now — earn 1% lifetime commission on every winning payout your invited friends win!';
         const tgUrl = `https://t.me/share/url?url=${encodeURIComponent(userInviteLink)}&text=${encodeURIComponent(shareText)}`;
         window.open(tgUrl, '_blank', 'noopener,noreferrer');
     };
