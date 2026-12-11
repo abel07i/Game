@@ -2910,39 +2910,38 @@ export default function App() {
                                         <p className="mt-1 text-xs text-white/45 sm:text-sm">{wizardStep === 1 ? t('roomSubtitlePrize') : t('roomSubtitlePlayers')}</p>
                                     </div>
                                 </div>
+                                {/* Step Indicator */}
+                                <div className={`flex items-center gap-1.5 sm:gap-3 px-0.5 select-none ${wizardStep === 2 ? 'sm:max-w-[66.6667%] sm:mx-auto' : 'sm:max-w-[58.3333%]'}`}>
+                                    <button
+                                        type="button"
+                                        onClick={() => setWizardStep(1)}
+                                        className={`flex items-center gap-1 sm:gap-2 min-w-0 cursor-pointer transition text-left ${wizardStep >= 1 ? 'opacity-100' : 'opacity-40'}`}
+                                    >
+                                        <span className={`flex h-5 w-5 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-full text-[10px] sm:text-xs font-black transition ${wizardStep === 1 ? 'bg-gold-500 text-black shadow-lg shadow-gold-500/40' : wizardStep > 1 ? 'bg-equb-500 text-white' : 'bg-white/10 text-white/50'}`}>
+                                            {wizardStep > 1 ? '✓' : '1'}
+                                        </span>
+                                        <span className={`text-[11px] sm:text-xs font-bold truncate ${wizardStep === 1 ? 'text-gold-400' : wizardStep > 1 ? 'text-equb-400' : 'text-white/40'}`}>
+                                            {t('prizeEntry')}
+                                        </span>
+                                    </button>
+                                    <div className={`flex-1 min-w-4 h-px ${wizardStep > 1 ? 'bg-equb-500/60' : 'bg-white/10'} transition-colors duration-300`}></div>
+                                    <button
+                                        type="button"
+                                        onClick={() => setWizardStep(2)}
+                                        className={`flex items-center gap-1 sm:gap-2 min-w-0 cursor-pointer transition text-left ${wizardStep >= 2 ? 'opacity-100' : 'opacity-60 hover:opacity-100'}`}
+                                    >
+                                        <span className={`flex h-5 w-5 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-full text-[10px] sm:text-xs font-black transition ${wizardStep === 2 ? 'bg-gold-500 text-black shadow-lg shadow-gold-500/40' : 'bg-white/10 text-white/50'}`}>
+                                            2
+                                        </span>
+                                        <span className={`text-[11px] sm:text-xs font-bold truncate ${wizardStep === 2 ? 'text-gold-400' : 'text-white/60 hover:text-white'}`}>
+                                            {t('playersJoinLabel')}
+                                        </span>
+                                    </button>
+                                </div>
+
                                 <div className="grid grid-cols-12 gap-2 sm:gap-4 lg:gap-8 items-start">
                                     <div className={`space-y-3 sm:space-y-4 min-w-0 ${wizardStep === 2 ? 'col-span-12 sm:col-span-8 sm:mx-auto sm:w-full' : 'col-span-6 sm:col-span-7'}`}>
                                         {/* ── PRIZE ENTRY & PLAYER DIVISION WIZARD ── */}
-
-                                        {/* Step Indicator */}
-                                        <div className="flex items-center gap-1.5 sm:gap-3 px-0.5 select-none">
-                                            <button
-                                                type="button"
-                                                onClick={() => setWizardStep(1)}
-                                                className={`flex items-center gap-1 sm:gap-2 cursor-pointer transition text-left ${wizardStep >= 1 ? 'opacity-100' : 'opacity-40'}`}
-                                            >
-                                                <span className={`flex h-5 w-5 sm:h-7 sm:w-7 items-center justify-center rounded-full text-[10px] sm:text-xs font-black transition ${wizardStep === 1 ? 'bg-gold-500 text-black shadow-lg shadow-gold-500/40' : wizardStep > 1 ? 'bg-equb-500 text-white' : 'bg-white/10 text-white/50'}`}>
-                                                    {wizardStep > 1 ? '✓' : '1'}
-                                                </span>
-                                                <span className={`text-[11px] sm:text-xs font-bold truncate ${wizardStep === 1 ? 'text-gold-400' : wizardStep > 1 ? 'text-equb-400' : 'text-white/40'}`}>
-                                                    {t('prizeEntry')}
-                                                </span>
-                                            </button>
-                                            <div className={`flex-1 h-px ${wizardStep > 1 ? 'bg-equb-500/60' : 'bg-white/10'} transition-colors duration-300`}></div>
-                                            <button
-                                                type="button"
-                                                onClick={() => setWizardStep(2)}
-                                                className={`flex items-center gap-1 sm:gap-2 cursor-pointer transition text-left ${wizardStep >= 2 ? 'opacity-100' : 'opacity-60 hover:opacity-100'}`}
-                                            >
-                                                <span className={`flex h-5 w-5 sm:h-7 sm:w-7 items-center justify-center rounded-full text-[10px] sm:text-xs font-black transition ${wizardStep === 2 ? 'bg-gold-500 text-black shadow-lg shadow-gold-500/40' : 'bg-white/10 text-white/50'}`}>
-                                                    2
-                                                </span>
-                                                <span className={`text-[11px] sm:text-xs font-bold truncate ${wizardStep === 2 ? 'text-gold-400' : 'text-white/60 hover:text-white'}`}>
-                                                    {t('playersJoinLabel')}
-                                                </span>
-                                            </button>
-                                        </div>
-
                                         {/* ── STEP 1: Choose Prize Entry ── */}
                                         {wizardStep === 1 && (
                                             <section className="glass rounded-xl sm:rounded-2xl p-2.5 sm:p-5">
