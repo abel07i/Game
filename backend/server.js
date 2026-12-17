@@ -11,8 +11,10 @@ const walletLedger = require('./src/walletLedger');
 const roomManager = require('./src/roomManager');
 const adminRoutes = require('./src/adminRoutes');
 const referralManager = require('./src/referralManager');
+const drawEngine = require('./src/drawEngine');
+const telegramBot = require('./src/telegramBot');
 const { generateToken, verifyToken, hashPassword, verifyPassword } = require('./src/adminAuth');
-const { isValidUuid, createRateLimiter, securityHeaders, urlIntegrityGuard, openRedirectGuard, sanitizeText, sanitizePhone, sanitizeDisplayName, verifyTelebirrReceiver } = require('./src/security');
+const { isValidUuid, createRateLimiter, securityHeaders, urlIntegrityGuard, openRedirectGuard, sanitizeText, sanitizePhone, getEthiopianPhoneVariants, sanitizeDisplayName, verifyTelebirrReceiver } = require('./src/security');
 
 const allowedOrigins = process.env.ALLOWED_ORIGINS
   ? process.env.ALLOWED_ORIGINS.split(',').map(s => s.trim()).filter(Boolean)
@@ -333,7 +335,12 @@ app.post('/api/v1/auth/register', registerLimiter, async (req, res) => {
     const rawInviteCode = typeof req.body?.inviteCode === 'string' ? req.body.inviteCode.trim() : '';
 
     const phoneNumber = sanitizePhone(rawPhone);
-    if (!phoneNumber) return res.status(400).json({ error: 'Please enter a valid phone number' });
+    if (!phoneNumber) {
+      return res.status(400).json({
+        error: 'Please enter a valid 10-digit Ethiopian phone number (09XXXXXXXX for Ethio Telecom or 07XXXXXXXX for Safaricom)'
+      });
+    }
+    const phoneVariants = getEthiopianPhoneVariants(phoneNumber);
     const displayName = sanitizeDisplayName(rawName, 50);
     if (!displayName) return res.status(400).json({ error: 'Display name must be between 2 and 50 characters' });
 
@@ -347,8 +354,8 @@ app.post('/api/v1/auth/register', registerLimiter, async (req, res) => {
     await client.query('BEGIN');
     inTx = true;
 
-    // Duplicate check
-    const existing = await client.query('SELECT id FROM users WHERE phone_number = $1', [phoneNumber]);
+    // Duplicate check across canonical and legacy +251 formats
+    const existing = await client.query('SELECT id FROM users WHERE phone_number = ANY($1)', [phoneVariants]);
     if (existing.rows.length > 0) {
       await client.query('ROLLBACK');
       inTx = false;
@@ -399,6 +406,8 @@ app.post('/api/v1/auth/register', registerLimiter, async (req, res) => {
       userId,
       username: displayName,
       balance,
+      referralBalance: 0,
+      gamesWon: 0,
       mode: 'real',
       token,
       inviteCode: ownInviteCode,
@@ -419,14 +428,22 @@ app.post('/api/v1/auth/register', registerLimiter, async (req, res) => {
 
 app.post('/api/v1/auth/login', loginLimiter, async (req, res) => {
   try {
-    const phoneNumber = typeof req.body?.phoneNumber === 'string' ? req.body.phoneNumber.trim() : '';
+    const rawPhone = typeof req.body?.phoneNumber === 'string' ? req.body.phoneNumber.trim() : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    if (!phoneNumber || !password)
+    if (!rawPhone || !password)
       return res.status(400).json({ error: 'All fields are required' });
 
+    const phoneNumber = sanitizePhone(rawPhone);
+    if (!phoneNumber) {
+      return res.status(400).json({
+        error: 'Please enter a valid 10-digit Ethiopian phone number (09XXXXXXXX for Ethio Telecom or 07XXXXXXXX for Safaricom)'
+      });
+    }
+    const phoneVariants = getEthiopianPhoneVariants(phoneNumber);
+
     const userRes = await db.query(
-      `SELECT id, display_name, password_hash, is_active, invite_code FROM users WHERE phone_number = $1`,
-      [phoneNumber]
+      `SELECT id, display_name, password_hash, is_active, invite_code FROM users WHERE phone_number = ANY($1)`,
+      [phoneVariants]
     );
 
     if (userRes.rows.length === 0)
@@ -445,14 +462,22 @@ app.post('/api/v1/auth/login', loginLimiter, async (req, res) => {
       const upgraded = await hashPassword(password);
       await db.query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [upgraded, user.id]).catch(() => { });
     }
-    const balance = await walletLedger.getBalance(user.id, 'real');
+    const [balance, referralBalance, wonRes] = await Promise.all([
+      walletLedger.getBalance(user.id, 'real'),
+      walletLedger.getBalance(user.id, 'referral'),
+      db.query(
+        `SELECT COUNT(*)::int AS games_won FROM tickets WHERE user_id = $1 AND is_winner = TRUE AND is_refunded = FALSE`,
+        [user.id]
+      )
+    ]);
+    const gamesWon = wonRes.rows[0]?.games_won || 0;
     const token = generatePlayerToken(user.id);
     const ownInviteCode = formatOwnInviteCode(user.id, user.invite_code);
 
     // Update last login
     await db.query(`UPDATE users SET last_login_at = NOW() WHERE id = $1`, [user.id]);
 
-    res.json({ userId: user.id, username: user.display_name, balance, mode: 'real', token, inviteCode: ownInviteCode });
+    res.json({ userId: user.id, username: user.display_name, balance, referralBalance, gamesWon, mode: 'real', token, inviteCode: ownInviteCode });
   } catch (err) {
     console.error('Login error:', err);
     res.status(500).json({ error: 'Login failed' });
@@ -564,13 +589,19 @@ app.delete('/api/v1/auth/profile', playerMiddleware, async (req, res) => {
 // Request password reset - sends verification code via Telegram DM
 app.post('/api/v1/auth/forgot-password', forgotPwLimiter, async (req, res) => {
   try {
-    const phoneNumber = typeof req.body?.phoneNumber === 'string' ? req.body.phoneNumber.trim() : '';
-    if (!phoneNumber) {
+    const rawPhone = typeof req.body?.phoneNumber === 'string' ? req.body.phoneNumber.trim() : '';
+    if (!rawPhone) {
       return res.status(400).json({ error: 'Phone number is required' });
+    }
+    const phoneNumber = sanitizePhone(rawPhone);
+    if (!phoneNumber) {
+      return res.status(400).json({
+        error: 'Please enter a valid 10-digit Ethiopian phone number (09XXXXXXXX or 07XXXXXXXX)'
+      });
     }
 
     // Find user by phone number
-    const userResult = await db.query('SELECT id, telegram_id, is_active FROM users WHERE phone_number = $1', [phoneNumber]);
+    const userResult = await db.query('SELECT id, telegram_id, is_active FROM users WHERE phone_number = ANY($1)', [getEthiopianPhoneVariants(phoneNumber)]);
     if (userResult.rowCount === 0) {
       return res.status(404).json({ error: 'User not found' });
     }
@@ -583,10 +614,10 @@ app.post('/api/v1/auth/forgot-password', forgotPwLimiter, async (req, res) => {
     // Check if user has Telegram ID linked
     if (!user.telegram_id) {
       return res.status(400).json({
-        error: 'No Telegram account linked. Please open @fasterekub_bot to link your account or register with your Telegram ID.',
+        error: 'No Telegram account linked. Open @fasterekub_bot, tap Start, and share your phone number to link your account.',
         needsSetup: true,
         needsTelegramLink: true,
-        botLink: 'https://t.me/fasterekub_bot'
+        botLink: 'https://t.me/fasterekub_bot?start=reset'
       });
     }
 
@@ -617,77 +648,15 @@ app.post('/api/v1/auth/forgot-password', forgotPwLimiter, async (req, res) => {
       [user.id, code, expiresAt]
     );
 
-    // Send code directly to user via Telegram DM (private message)
-    const telegramBotToken = process.env.TELEGRAM_BOT_TOKEN;
-
-    if (telegramBotToken && telegramBotToken !== 'YOUR_BOT_TOKEN_HERE') {
-      const https = require('https');
-
-      // Format message for direct message to user
-      const message = `🔐 *Fast Equb Password Reset*\n\n` +
-        `Your verification code is: \`${code}\`\n\n` +
-        `This code will expire in 10 minutes.\n\n` +
-        `⚠️ Never share this code with anyone.\n` +
-        `If you didn't request this, please ignore.`;
-
-      const payload = JSON.stringify({
-        chat_id: user.telegram_id,
-        text: message,
-        parse_mode: 'Markdown'
-      });
-
-      const options = {
-        hostname: 'api.telegram.org',
-        port: 443,
-        path: `/bot${telegramBotToken}/sendMessage`,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Content-Length': Buffer.byteLength(payload)
-        }
-      };
-
-      const telegramSuccess = await new Promise((resolve) => {
-        const telegramReq = https.request(options, (telegramRes) => {
-          let responseData = '';
-          telegramRes.on('data', (chunk) => { responseData += chunk; });
-          telegramRes.on('end', () => {
-            if (telegramRes.statusCode !== 200) {
-              console.error('Telegram API error:', telegramRes.statusCode, responseData);
-              try {
-                const parsed = JSON.parse(responseData);
-                if (parsed.description && parsed.description.includes('bot was blocked')) {
-                  resolve({ success: false, error: 'You have blocked @fasterekub_bot. Please unblock it and try again.' });
-                } else if (parsed.description && (parsed.description.includes('chat not found') || parsed.description.includes('user not found'))) {
-                  resolve({ success: false, error: 'Please open Telegram and start a chat with @fasterekub_bot first, then try again.', needsStart: true });
-                } else {
-                  resolve({ success: false, error: parsed.description || 'Failed to send Telegram message' });
-                }
-              } catch (e) {
-                resolve({ success: false, error: 'Failed to send Telegram message' });
-              }
-            } else {
-              console.log('Verification code sent to Telegram user:', user.telegram_id);
-              resolve({ success: true });
-            }
-          });
-        });
-
-        telegramReq.on('error', (e) => {
-          console.error('Failed to send Telegram message:', e);
-          resolve({ success: false, error: e.message });
-        });
-
-        telegramReq.write(payload);
-        telegramReq.end();
-      });
-
-      if (!telegramSuccess.success) {
-        console.log('Telegram send failed:', telegramSuccess.error);
+    // Send code directly to user via @fasterekub_bot Telegram DM
+    if (telegramBot.getToken()) {
+      const telegramResult = await telegramBot.sendResetCodeToChat(user.telegram_id, code);
+      if (!telegramResult.success) {
+        console.log('Telegram send failed:', telegramResult.error);
         return res.status(400).json({
-          error: telegramSuccess.error,
-          needsStart: telegramSuccess.needsStart,
-          botLink: 'https://t.me/fasterekub_bot'
+          error: telegramResult.error,
+          needsStart: Boolean(telegramResult.needsStart),
+          botLink: 'https://t.me/fasterekub_bot?start=reset'
         });
       }
     }
@@ -707,19 +676,25 @@ app.post('/api/v1/auth/forgot-password', forgotPwLimiter, async (req, res) => {
 // Reset password with verification code (with strict brute-force lockout after 5 wrong guesses)
 app.post('/api/v1/auth/reset-password', resetPwLimiter, async (req, res) => {
   try {
-    const phoneNumber = typeof req.body?.phoneNumber === 'string' ? req.body.phoneNumber.trim() : '';
+    const rawPhone = typeof req.body?.phoneNumber === 'string' ? req.body.phoneNumber.trim() : '';
     const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
     const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
 
-    if (!phoneNumber || !code || !newPassword) {
+    if (!rawPhone || !code || !newPassword) {
       return res.status(400).json({ error: 'All fields are required' });
+    }
+    const phoneNumber = sanitizePhone(rawPhone);
+    if (!phoneNumber) {
+      return res.status(400).json({
+        error: 'Please enter a valid 10-digit Ethiopian phone number (09XXXXXXXX or 07XXXXXXXX)'
+      });
     }
     if (newPassword.length < 6 || newPassword.length > 128) {
       return res.status(400).json({ error: 'New password must be at least 6 characters' });
     }
 
     // Find user
-    const userResult = await db.query('SELECT id FROM users WHERE phone_number = $1', [phoneNumber]);
+    const userResult = await db.query('SELECT id FROM users WHERE phone_number = ANY($1)', [getEthiopianPhoneVariants(phoneNumber)]);
     if (userResult.rowCount === 0) {
       return res.status(404).json({ error: 'User not found' });
     }
@@ -770,17 +745,20 @@ app.get('/api/v1/user/invite', playerMiddleware, async (req, res) => {
   try {
     const userId = req.playerId;
 
-    const [userRes, existingRes, statsRes, refWalRes, commRate] = await Promise.all([
+    const [userRes, existingRes, statsRes, commRes, refWalRes, commRate] = await Promise.all([
       db.query('SELECT invite_code FROM users WHERE id = $1', [userId]),
       db.query('SELECT invite_code, bonus_amount FROM user_invites WHERE user_id = $1', [userId]),
-      db.query('SELECT COUNT(*)::int AS total_invites, COALESCE(SUM(total_commissions_earned), 0)::float AS lifetime_commissions FROM user_invites WHERE referrer_id = $1', [userId]),
+      db.query('SELECT COUNT(*)::int AS total_invites, COALESCE(SUM(total_commissions_earned), 0)::float AS invite_table_commissions FROM user_invites WHERE referrer_id = $1', [userId]),
+      db.query(`SELECT COALESCE(SUM(commission_amount), 0)::float AS credited_commissions FROM referral_commissions WHERE referrer_id = $1 AND status = 'credited'`, [userId]),
       referralManager.ensureReferralWallet(db, userId),
       referralManager.getCommissionRate()
     ]);
 
     const ownInviteCode = formatOwnInviteCode(userId, userRes.rows[0]?.invite_code);
     const totalInvites = statsRes.rows[0]?.total_invites || 0;
-    const lifetimeCommissions = parseFloat(statsRes.rows[0]?.lifetime_commissions || 0);
+    const creditedCommissions = parseFloat(commRes.rows[0]?.credited_commissions || 0);
+    const inviteTableCommissions = parseFloat(statsRes.rows[0]?.invite_table_commissions || 0);
+    const lifetimeCommissions = creditedCommissions > 0 ? creditedCommissions : inviteTableCommissions;
     const referralEarnings = lifetimeCommissions;
     const redeemed = existingRes.rows[0];
 
@@ -893,11 +871,16 @@ app.get('/api/v1/config', async (req, res) => {
 app.get('/api/v1/wallet/balance', playerMiddleware, async (req, res) => {
   try {
     const userId = req.playerId;
-    const [balance, referralBalance] = await Promise.all([
+    const [balance, referralBalance, wonRes] = await Promise.all([
       walletLedger.getBalance(userId, 'real'),
-      walletLedger.getBalance(userId, 'referral')
+      walletLedger.getBalance(userId, 'referral'),
+      db.query(
+        `SELECT COUNT(*)::int AS games_won FROM tickets WHERE user_id = $1 AND is_winner = TRUE AND is_refunded = FALSE`,
+        [userId]
+      )
     ]);
-    res.json({ balance, referralBalance });
+    const gamesWon = wonRes.rows[0]?.games_won || 0;
+    res.json({ balance, referralBalance, gamesWon });
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch balance' });
   }
@@ -1517,7 +1500,10 @@ app.get('/api/v1/history/my-tickets', playerMiddleware, async (req, res) => {
 app.get('/api/v1/results', async (req, res) => {
   try {
     const result = await db.query(`
-      SELECT r.id, r.room_number, r.tier, r.target_jackpot, u.display_name as winner_username, r.net_winner_payout as amount, r.settled_at, t.seat_number
+      SELECT r.id, r.room_number, r.tier, r.group_size, r.target_jackpot,
+             u.display_name as winner_username, r.net_winner_payout as amount,
+             r.settled_at, t.seat_number,
+             r.server_seed, r.server_seed_hash, r.client_seed, r.nonce, r.draw_proof
       FROM rooms r 
       JOIN users u ON u.id = r.winner_user_id 
       JOIN tickets t ON t.id = r.winner_ticket_id
@@ -1527,6 +1513,96 @@ app.get('/api/v1/results', async (req, res) => {
     res.json(result.rows);
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch results' });
+  }
+});
+
+// Public Cryptographic Draw Proof & Pre-Commitment Audit Endpoint
+app.get('/api/v1/draws/:roomId/verify', async (req, res) => {
+  try {
+    const { roomId } = req.params;
+    if (!isValidUuid(roomId)) {
+      return res.status(400).json({ error: 'Invalid room ID' });
+    }
+
+    const roomRes = await db.query(`
+      SELECT r.id, r.room_number, r.tier, r.group_size, r.target_jackpot, r.status,
+             r.net_winner_payout, r.settled_at, r.winner_ticket_id,
+             r.server_seed, r.server_seed_hash, r.client_seed, r.nonce, r.draw_proof,
+             u.display_name AS winner_username, wt.seat_number AS winning_seat_number
+      FROM rooms r
+      LEFT JOIN tickets wt ON wt.id = r.winner_ticket_id
+      LEFT JOIN users u ON u.id = COALESCE(r.winner_user_id, wt.user_id)
+      WHERE r.id = $1
+    `, [roomId]);
+
+    if (roomRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Game room not found' });
+    }
+
+    const room = roomRes.rows[0];
+    if (room.status !== 'settled') {
+      return res.json({
+        settled: false,
+        roomId: room.id,
+        roomNumber: room.room_number,
+        status: room.status,
+        commitmentStatus: room.server_seed_hash ? 'LOCKED_PRE_COMMITMENT' : 'PENDING_COMMITMENT',
+        serverSeedHash: room.server_seed_hash || null,
+        serverSeed: null
+      });
+    }
+
+    const ticketsRes = await db.query(`
+      SELECT t.id, t.seat_number, t.is_winner, u.display_name AS username
+      FROM tickets t
+      JOIN users u ON u.id = t.user_id
+      WHERE t.room_id = $1 AND t.is_refunded = FALSE
+      ORDER BY t.seat_number ASC, t.id ASC
+    `, [roomId]);
+
+    const tickets = ticketsRes.rows;
+    const claimedSeat = room.winning_seat_number
+      ?? tickets.find(t => t.is_winner || t.id === room.winner_ticket_id)?.seat_number
+      ?? null;
+
+    const proof = drawEngine.verifyDrawProof({
+      serverSeed: room.server_seed,
+      serverSeedHash: room.server_seed_hash,
+      clientSeed: room.client_seed,
+      nonce: room.nonce || 1,
+      tickets,
+      roomId: room.id,
+      roomNumber: room.room_number,
+      drawProof: room.draw_proof,
+      claimedSeatNumber: claimedSeat
+    });
+
+    res.json({
+      settled: true,
+      roomId: room.id,
+      roomNumber: room.room_number,
+      tier: room.tier,
+      groupSize: room.group_size,
+      targetJackpot: parseFloat(room.target_jackpot),
+      netPayout: room.net_winner_payout != null ? parseFloat(room.net_winner_payout) : null,
+      settledAt: room.settled_at,
+      winnerUsername: room.winner_username || null,
+      winningSeatNumber: claimedSeat,
+      serverSeed: room.server_seed || null,
+      serverSeedHash: room.server_seed_hash || null,
+      clientSeed: room.client_seed || null,
+      nonce: room.nonce || 1,
+      seats: tickets.map(t => ({
+        id: t.id,
+        seatNumber: t.seat_number,
+        username: t.username,
+        isWinner: Boolean(t.is_winner)
+      })),
+      proof
+    });
+  } catch (err) {
+    console.error('Draw verification error:', err);
+    res.status(500).json({ error: 'Failed to verify draw proof' });
   }
 });
 
@@ -1609,6 +1685,7 @@ server.listen(PORT, async () => {
     await referralManager.initSchema();
     await roomManager.loadActiveRooms();
     await roomManager.ensureStarterRooms();
+    telegramBot.start().catch((e) => console.warn('Telegram bot start warning:', e.message));
     console.log('✅ System fully operational and synced with PostgreSQL.');
   } catch (err) {
     console.error('❌ Failed to initialize system:', err);
@@ -1617,6 +1694,7 @@ server.listen(PORT, async () => {
 });
 
 const cleanup = () => {
+  telegramBot.stop();
   server.close(() => {
     process.exit(0);
   });

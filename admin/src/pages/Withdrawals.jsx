@@ -855,7 +855,7 @@ export default function Withdrawals() {
                                 Referral Wallet
                               </span>
                             ) : (
-                              <span className="badge" style={{ background: "rgba(255,255,255,0.06)", color: "var(--text-muted)", fontSize: 10, padding: "1px 6px" }}>
+                              <span className="badge" style={{ background: "var(--bg-glass)", color: "var(--text-muted)", fontSize: 10, padding: "1px 6px" }}>
                                 Game Wallet
                               </span>
                             )}

@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
+import { ThemeProvider } from "./contexts/ThemeContext";
 import Layout from "./components/Layout";
 import Login from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
@@ -33,26 +34,28 @@ function PublicRoute({ children }) {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter basename={import.meta.env.BASE_URL}>
-        <Routes>
-          <Route path="/login" element={<PublicRoute><Login /></PublicRoute>} />
-          <Route path="/" element={<ProtectedRoute><Layout /></ProtectedRoute>}>
-            <Route index element={<Dashboard />} />
-            <Route path="players" element={<Players />} />
-            <Route path="players/:id" element={<PlayerDetail />} />
-            <Route path="referrals" element={<Referrals />} />
-            <Route path="games" element={<Games />} />
-            <Route path="games/:id" element={<GameDetail />} />
-            <Route path="transactions" element={<Transactions />} />
-            <Route path="withdrawals" element={<Withdrawals />} />
-            <Route path="profit" element={<Profit />} />
-            <Route path="reports" element={<Reports />} />
-            <Route path="settings" element={<Settings />} />
-          </Route>
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </BrowserRouter>
-    </AuthProvider>
+    <ThemeProvider>
+      <AuthProvider>
+        <BrowserRouter basename={import.meta.env.BASE_URL}>
+          <Routes>
+            <Route path="/login" element={<PublicRoute><Login /></PublicRoute>} />
+            <Route path="/" element={<ProtectedRoute><Layout /></ProtectedRoute>}>
+              <Route index element={<Dashboard />} />
+              <Route path="players" element={<Players />} />
+              <Route path="players/:id" element={<PlayerDetail />} />
+              <Route path="referrals" element={<Referrals />} />
+              <Route path="games" element={<Games />} />
+              <Route path="games/:id" element={<GameDetail />} />
+              <Route path="transactions" element={<Transactions />} />
+              <Route path="withdrawals" element={<Withdrawals />} />
+              <Route path="profit" element={<Profit />} />
+              <Route path="reports" element={<Reports />} />
+              <Route path="settings" element={<Settings />} />
+            </Route>
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </BrowserRouter>
+      </AuthProvider>
+    </ThemeProvider>
   );
 }

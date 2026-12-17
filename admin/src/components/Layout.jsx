@@ -1,7 +1,8 @@
 import { useState, useEffect } from "react";
 import { Outlet, useLocation } from "react-router-dom";
-import { Menu } from "lucide-react";
+import { Menu, Sun, Moon } from "lucide-react";
 import Sidebar from "./Sidebar";
+import { useTheme } from "../contexts/ThemeContext";
 
 const pageTitles = {
   "/": { title: "Dashboard", subtitle: "Overview of platform activity" },
@@ -18,6 +19,7 @@ const pageTitles = {
 export default function Layout() {
   const { pathname } = useLocation();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const { theme, toggleTheme } = useTheme();
   const basePath = "/" + pathname.split("/")[1];
   const meta = pageTitles[basePath] || { title: "Admin Panel", subtitle: "" };
 
@@ -53,6 +55,16 @@ export default function Layout() {
             </div>
           </div>
           <div className="topbar-right">
+            <button
+              type="button"
+              className="theme-toggle-btn"
+              onClick={toggleTheme}
+              aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+            >
+              {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+              <span className="theme-toggle-label">{theme === "dark" ? "Light" : "Dark"}</span>
+            </button>
             <div className="topbar-date" style={{ fontSize: 13, color: "var(--text-muted)" }}>
               {new Date().toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" })}
             </div>

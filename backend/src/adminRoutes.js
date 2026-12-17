@@ -2,8 +2,9 @@ const express = require('express');
 const router = express.Router();
 const db = require('./db');
 const { hashPassword, verifyPassword, generateToken, adminMiddleware } = require('./adminAuth');
-const { isValidUuid, createRateLimiter, sanitizeText, sanitizePhone, sanitizeDisplayName, openRedirectGuard } = require('./security');
+const { isValidUuid, createRateLimiter, sanitizeText, sanitizePhone, getEthiopianPhoneVariants, sanitizeDisplayName, openRedirectGuard } = require('./security');
 const referralManager = require('./referralManager');
+const drawEngine = require('./drawEngine');
 
 // Apply open-redirect guard to all admin routes
 router.use(openRedirectGuard);
@@ -631,8 +632,8 @@ router.post('/players', adminMiddleware, adminPrivilegedLimiter, async (req, res
     const telegramId = typeof req.body?.telegramId === 'string' ? req.body.telegramId.trim() : '';
 
     const phoneNumber = sanitizePhone(rawPhone);
-    if (!phoneNumber || phoneNumber.length > 20) {
-      return res.status(400).json({ error: 'Please enter a valid phone number (8-20 chars: digits, +, -, spaces only)' });
+    if (!phoneNumber) {
+      return res.status(400).json({ error: 'Please enter a valid 10-digit Ethiopian phone number (09XXXXXXXX for Ethio Telecom or 07XXXXXXXX for Safaricom)' });
     }
     const displayName = sanitizeDisplayName(rawName, 50);
     if (!displayName) return res.status(400).json({ error: 'Display name must be 2-50 characters with no HTML or special sequences' });
@@ -644,7 +645,7 @@ router.post('/players', adminMiddleware, adminPrivilegedLimiter, async (req, res
       return res.status(400).json({ error: 'Telegram ID must be a numeric user ID' });
     }
 
-    const existing = await client.query(`SELECT id FROM users WHERE phone_number = $1`, [phoneNumber]);
+    const existing = await client.query(`SELECT id FROM users WHERE phone_number = ANY($1)`, [getEthiopianPhoneVariants(phoneNumber)]);
     if (existing.rows.length > 0) return res.status(400).json({ error: 'Phone number already registered' });
 
     if (telegramId) {
@@ -700,8 +701,8 @@ router.put('/players/:id', adminMiddleware, adminPrivilegedLimiter, async (req, 
     const telegramId = typeof req.body?.telegramId === 'string' ? req.body.telegramId.trim() : '';
 
     const phoneNumber = sanitizePhone(rawPhone);
-    if (!phoneNumber || phoneNumber.length > 20) {
-      return res.status(400).json({ error: 'Please enter a valid phone number (8-20 chars)' });
+    if (!phoneNumber) {
+      return res.status(400).json({ error: 'Please enter a valid 10-digit Ethiopian phone number (09XXXXXXXX for Ethio Telecom or 07XXXXXXXX for Safaricom)' });
     }
     const displayName = sanitizeDisplayName(rawName, 50);
     if (!displayName) return res.status(400).json({ error: 'Display name must be 2-50 characters with no special sequences' });
@@ -712,7 +713,7 @@ router.put('/players/:id', adminMiddleware, adminPrivilegedLimiter, async (req, 
       return res.status(400).json({ error: 'Telegram ID must be a numeric user ID' });
     }
 
-    const existing = await db.query(`SELECT id FROM users WHERE phone_number = $1 AND id != $2`, [phoneNumber, id]);
+    const existing = await db.query(`SELECT id FROM users WHERE phone_number = ANY($1) AND id != $2`, [getEthiopianPhoneVariants(phoneNumber), id]);
     if (existing.rows.length > 0) return res.status(400).json({ error: 'Phone number already in use by another user' });
 
     if (telegramId) {
@@ -1149,7 +1150,30 @@ router.get('/games/:id', adminMiddleware, adminReadLimiter, async (req, res) => 
     ]);
 
     if (game.rows.length === 0) return res.status(404).json({ error: 'Game not found' });
-    res.json({ game: game.rows[0], tickets: tickets.rows });
+
+    const gameRow = { ...game.rows[0] };
+    let proof = null;
+
+    if (gameRow.status !== 'settled') {
+      // Never expose the private server_seed before a draw settles
+      gameRow.server_seed = null;
+    } else {
+      const nonRefundedTickets = tickets.rows.filter(t => !t.is_refunded);
+      const winningTicket = nonRefundedTickets.find(t => t.is_winner);
+      proof = drawEngine.verifyDrawProof({
+        serverSeed: gameRow.server_seed,
+        serverSeedHash: gameRow.server_seed_hash,
+        clientSeed: gameRow.client_seed,
+        nonce: gameRow.nonce || 1,
+        tickets: nonRefundedTickets,
+        roomId: gameRow.id,
+        roomNumber: gameRow.room_number,
+        drawProof: gameRow.draw_proof,
+        claimedSeatNumber: winningTicket?.seat_number ?? null
+      });
+    }
+
+    res.json({ game: gameRow, tickets: tickets.rows, proof });
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch game details' });
   }

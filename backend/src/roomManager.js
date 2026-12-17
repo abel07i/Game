@@ -12,8 +12,26 @@ class RoomManager {
     this.io = io;
   }
 
+  // ─── Startup: Ensure crypto draw columns exist & load live rooms ──────────
+  async ensureCryptoDrawSchema() {
+    await db.query(`
+      ALTER TABLE rooms
+        ADD COLUMN IF NOT EXISTS server_seed VARCHAR(128),
+        ADD COLUMN IF NOT EXISTS server_seed_hash VARCHAR(128),
+        ADD COLUMN IF NOT EXISTS client_seed VARCHAR(128),
+        ADD COLUMN IF NOT EXISTS nonce INTEGER DEFAULT 1,
+        ADD COLUMN IF NOT EXISTS draw_proof JSONB
+    `);
+  }
+
   // ─── Startup: Load only live rooms with active bets/draws from DB ─────────────
   async loadActiveRooms() {
+    try {
+      await this.ensureCryptoDrawSchema();
+    } catch (e) {
+      console.warn('Notice: Could not ensure crypto draw columns:', e.message);
+    }
+
     try {
       // Clean up stale empty open rooms (0 tickets) from DB so DB stays lean
       await db.query(`
@@ -28,6 +46,9 @@ class RoomManager {
     // Only load rooms that are drawing OR open with actual joined bets/tickets
     const res = await db.query(`
       SELECT r.*,
+             rm.server_seed,
+             rm.server_seed_hash,
+             rm.nonce,
              COALESCE(
                json_agg(
                  json_build_object(
@@ -35,19 +56,35 @@ class RoomManager {
                    'username', u.display_name,
                    'userId', t.user_id
                  )
+                 ORDER BY t.seat_number ASC, t.id ASC
                ) FILTER (WHERE t.id IS NOT NULL), '[]'
              ) AS seats_json
       FROM vw_active_rooms r
+      JOIN rooms rm ON rm.id = r.id
       LEFT JOIN tickets t ON t.room_id = r.id AND t.is_refunded = FALSE
       LEFT JOIN users u ON u.id = t.user_id
       WHERE r.status = 'drawing' OR (r.status = 'open' AND r.filled_seats > 0)
       GROUP BY r.id, r.room_number, r.tier, r.target_jackpot, r.group_size, r.ticket_price,
                r.filled_seats, r.seats_remaining, r.fill_percent, r.max_seats_per_player,
-               r.status, r.started_at, r.seconds_remaining
+               r.status, r.started_at, r.seconds_remaining, rm.server_seed, rm.server_seed_hash, rm.nonce
     `);
 
     for (const r of res.rows) {
       const seats = Array.isArray(r.seats_json) ? r.seats_json : [];
+      let serverSeed = r.server_seed || null;
+      let serverSeedHash = r.server_seed_hash || null;
+      const nonce = Number.isInteger(r.nonce) && r.nonce > 0 ? r.nonce : 1;
+
+      if (!serverSeed || !serverSeedHash) {
+        const commitment = drawEngine.createCommitment();
+        serverSeed = commitment.serverSeed;
+        serverSeedHash = commitment.serverSeedHash;
+        await db.query(
+          `UPDATE rooms SET server_seed = $1, server_seed_hash = $2, nonce = $3 WHERE id = $4`,
+          [serverSeed, serverSeedHash, nonce, r.id]
+        ).catch(() => {});
+      }
+
       const roomObj = {
         id: r.id,
         roomNumber: r.room_number,
@@ -60,6 +97,9 @@ class RoomManager {
         timeRemaining: Math.max(1, parseInt(r.seconds_remaining, 10) || 600),
         maxSeatsPerUser: r.max_seats_per_player,
         status: r.status,
+        serverSeed,
+        serverSeedHash,
+        nonce,
         createdAt: r.started_at || r.created_at || new Date().toISOString(),
         seats: seats.map(s => ({
           seatNumber: s.seatNumber,
@@ -146,12 +186,14 @@ class RoomManager {
   async createRoom(tierCategory, targetJackpot, groupSize, maxSeatsPerPlayer = null, roundDurationSeconds = 600, customTicketPrice = null) {
     const ticketPrice = customTicketPrice ? parseFloat(customTicketPrice) : parseFloat((targetJackpot / groupSize).toFixed(2));
     const waitSeconds = parseInt(roundDurationSeconds, 10) || 600;
+    const { serverSeed, serverSeedHash } = drawEngine.createCommitment();
+    const nonce = 1;
 
     const res = await db.query(`
-      INSERT INTO rooms (tier, target_jackpot, group_size, ticket_price, max_seats_per_player, round_duration_seconds)
-      VALUES ($1, $2, $3, $4, COALESCE($5, (SELECT max_seats_per_user FROM seat_quotas WHERE group_size = $3 LIMIT 1), 2), $6)
+      INSERT INTO rooms (tier, target_jackpot, group_size, ticket_price, max_seats_per_player, round_duration_seconds, server_seed, server_seed_hash, nonce)
+      VALUES ($1, $2, $3, $4, COALESCE($5, (SELECT max_seats_per_user FROM seat_quotas WHERE group_size = $3 LIMIT 1), 2), $6, $7, $8, $9)
       RETURNING *
-    `, [tierCategory, targetJackpot, groupSize, ticketPrice, maxSeatsPerPlayer, waitSeconds]);
+    `, [tierCategory, targetJackpot, groupSize, ticketPrice, maxSeatsPerPlayer, waitSeconds, serverSeed, serverSeedHash, nonce]);
 
     const r = res.rows[0];
     const roomObj = {
@@ -166,6 +208,9 @@ class RoomManager {
       timeRemaining: waitSeconds,
       maxSeatsPerUser: r.max_seats_per_player,
       status: r.status,
+      serverSeed,
+      serverSeedHash,
+      nonce,
       seats: [],
       createdAt: r.created_at || new Date().toISOString(),
       isProcessing: false
@@ -439,7 +484,7 @@ class RoomManager {
     // 2. Mark room as 'drawing' in PostgreSQL
     await db.query(`UPDATE rooms SET status = 'drawing', draw_started_at = NOW() WHERE id = $1`, [roomId]);
 
-    // 3. Broadcast game start to all clients
+    // 3. Broadcast game start to all clients (including locked pre-commitment hash)
     if (this.io) {
       this.io.emit('draw:started', {
         roomId,
@@ -448,7 +493,8 @@ class RoomManager {
         groupSize: room.groupSize,
         tierCategory: room.tierCategory,
         targetJackpot: room.targetJackpot,
-        currentPool: parseFloat((room.ticketPrice * room.filledSeats).toFixed(2))
+        currentPool: parseFloat((room.ticketPrice * room.filledSeats).toFixed(2)),
+        serverSeedHash: room.serverSeedHash || null
       });
       this.io.emit('room:state_update', this.getRoomSummaries());
     }
@@ -463,12 +509,13 @@ class RoomManager {
       const room = this.rooms.get(roomId);
       if (!room) return;
 
-      // Fetch all tickets for this room from DB (ground truth)
+      // Fetch all tickets for this room from DB in canonical seat order (ground truth)
       const tRes = await db.query(`
         SELECT t.id, t.user_id, t.mode, t.seat_number, u.display_name AS username
         FROM tickets t
         JOIN users u ON u.id = t.user_id
         WHERE t.room_id = $1 AND t.is_refunded = FALSE
+        ORDER BY t.seat_number ASC, t.id ASC
       `, [roomId]);
 
       const dbTickets = tRes.rows.map(t => ({
@@ -505,8 +552,14 @@ class RoomManager {
       // 6-second exciting draw suspense delay
       await new Promise(resolve => setTimeout(resolve, 6000));
 
-      // Provably fair winner selection among joined tickets
-      const winnerTicket = drawEngine.selectWinner(dbTickets, 'real', null);
+      // Provably fair winner selection using pre-committed serverSeed + deterministic clientSeed + rejection sampling
+      const winnerTicket = drawEngine.selectWinner(dbTickets, {
+        roomId,
+        roomNumber: room.roomNumber,
+        serverSeed: room.serverSeed,
+        serverSeedHash: room.serverSeedHash,
+        nonce: room.nonce || 1
+      });
 
       // Atomic DB settlement: 15% fee to treasury, 85% to winner wallet
       const settleRes = await db.query(
@@ -536,17 +589,24 @@ class RoomManager {
         console.error(`❌ Failed to process referral commission for game #${room.roomNumber}:`, refErr);
       }
 
-      // Persist provably fair seeds for auditability
+      // Persist provably fair seeds & cryptographic proof for auditability
       if (winnerTicket.serverSeed) {
         await db.query(
-          `UPDATE rooms SET server_seed = $1, server_seed_hash = $2, client_seed = $3, nonce = $4 WHERE id = $5`,
-          [winnerTicket.serverSeed, winnerTicket.serverSeedHash, winnerTicket.clientSeed, winnerTicket.nonce, roomId]
+          `UPDATE rooms SET server_seed = $1, server_seed_hash = $2, client_seed = $3, nonce = $4, draw_proof = $5::jsonb WHERE id = $6`,
+          [
+            winnerTicket.serverSeed,
+            winnerTicket.serverSeedHash,
+            winnerTicket.clientSeed,
+            winnerTicket.nonce,
+            JSON.stringify(winnerTicket.drawProof || null),
+            roomId
+          ]
         ).catch(e => console.error('Failed to persist provably fair seeds:', e));
       }
 
       room.status = 'settled';
 
-      // Broadcast winner to all players
+      // Broadcast winner & revealed cryptographic seeds to all players
       if (this.io) {
         this.io.emit('draw:winner_revealed', {
           roomId,
@@ -562,9 +622,11 @@ class RoomManager {
           winnerBalance: parseFloat(settlement.winner_new_balance),
           tierCategory: room.tierCategory,
           targetJackpot: room.targetJackpot,
+          serverSeed: winnerTicket.serverSeed,
           serverSeedHash: winnerTicket.serverSeedHash,
           clientSeed: winnerTicket.clientSeed,
-          nonce: winnerTicket.nonce
+          nonce: winnerTicket.nonce,
+          drawProof: winnerTicket.drawProof
         });
 
         this.io.emit('feed:big_win', {
@@ -607,6 +669,7 @@ class RoomManager {
         timeRemaining: Math.max(0, r.timeRemaining),
         maxSeatsPerUser: r.maxSeatsPerUser,
         status: r.status,
+        serverSeedHash: r.serverSeedHash || null,
         createdAt: r.createdAt || new Date().toISOString()
       }))
       .sort((a, b) => {

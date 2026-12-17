@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { formatEthiopianPhoneInput, validateEthiopianPhone } from '../utils/phone';
 
 export default function PasswordResetModal({
     isOpen,
@@ -18,7 +19,7 @@ export default function PasswordResetModal({
     const [error, setError] = useState(null);
     const [successMessage, setSuccessMessage] = useState(null);
     const [needsTelegramLink, setNeedsTelegramLink] = useState(false);
-    const [botLink, setBotLink] = useState('https://t.me/fasterekub_bot');
+    const [botLink, setBotLink] = useState('https://t.me/fasterekub_bot?start=reset');
     const [attemptsLeft, setAttemptsLeft] = useState(null);
 
     const [expiresIn, setExpiresIn] = useState(0);  // expiration countdown in seconds
@@ -28,7 +29,7 @@ export default function PasswordResetModal({
         title1: language === 'am' ? 'የይለፍ ቃል መርሳት' : 'Forgot Password',
         title2: language === 'am' ? 'አዲስ የይለፍ ቃል ያስቀምጡ' : 'Set New Password',
         phoneLabel: language === 'am' ? 'ስልክ ቁጥር' : 'Phone Number',
-        phonePlaceholder: language === 'am' ? '0912345678 ወይም +251...' : '0912345678 or +251...',
+        phonePlaceholder: language === 'am' ? '0912345678 / 0712345678' : '0912345678 / 0712345678',
         sendBtn: language === 'am' ? 'የማረጋገጫ ኮድ ላክ' : 'Send Verification Code',
         sending: language === 'am' ? 'በመላክ ላይ...' : 'Sending Code...',
         resendBtn: language === 'am' ? 'ኮድ ድጋሚ ላክ' : 'Resend Code',
@@ -45,8 +46,8 @@ export default function PasswordResetModal({
         attemptsRemaining: (n) => language === 'am' ? `የቀሩ ሙከራዎች: ${n}` : `Attempts remaining: ${n}`,
         notLinkedTitle: language === 'am' ? 'መለያዎ ከቴሌግራም ጋር አልተገናኘም' : 'Telegram Account Not Linked',
         notLinkedDesc: language === 'am'
-            ? 'የይለፍ ቃል መልሶ ማግኛ ኮድ በቴሌግራም ለመቀበል መጀመሪያ የእኛን ይፋዊ ቦት ከፍተው Start ይጫኑ።'
-            : 'To receive verification codes via Telegram, open our official bot and tap Start.',
+            ? 'የይለፍ ቃል መልሶ ማግኛ ኮድ በቴሌግራም ለመቀበል፦ 1) @fasterekub_bot ን ይክፈቱ እና Start ይጫኑ፣ 2) "Share Phone Number" የሚለውን ይጫኑ፣ 3) ተመልሰው "የማረጋገጫ ኮድ ላክ" ይጫኑ።'
+            : 'To receive verification codes via Telegram: 1) Open @fasterekub_bot and tap Start, 2) Tap "Share Phone Number", 3) Return here and tap "Send Verification Code".',
         openBotBtn: language === 'am' ? '@fasterekub_bot ን ክፈቱ →' : 'Open @fasterekub_bot →',
         pwMismatch: language === 'am' ? 'የይለፍ ቃሎች አይዛመዱም' : 'Passwords do not match',
         pwTooShort: language === 'am' ? 'የይለፍ ቃል ቢያንስ 6 ፊደላት መሆን አለበት' : 'Password must be at least 6 characters',
@@ -92,11 +93,12 @@ export default function PasswordResetModal({
         setError(null);
         setNeedsTelegramLink(false);
 
-        const cleanPhone = phoneNumber.trim();
-        if (!cleanPhone) {
-            setError(t.enterPhone);
+        const phoneCheck = validateEthiopianPhone(phoneNumber, language);
+        if (!phoneCheck.valid) {
+            setError(phoneCheck.error);
             return;
         }
+        const cleanPhone = phoneCheck.normalized;
 
         setLoading(true);
         try {
@@ -255,12 +257,18 @@ export default function PasswordResetModal({
                             </label>
                             <input
                                 type="tel"
+                                inputMode="numeric"
+                                maxLength={10}
+                                pattern="0[79][0-9]{8}"
                                 placeholder={t.phonePlaceholder}
                                 value={phoneNumber}
-                                onChange={(e) => setPhoneNumber(e.target.value)}
-                                className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-sm text-white placeholder-white/30 focus:border-gold-400 focus:outline-none focus:ring-1 focus:ring-gold-400 transition"
+                                onChange={(e) => setPhoneNumber(formatEthiopianPhoneInput(e.target.value))}
+                                className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-sm font-mono text-white placeholder-white/30 focus:border-gold-400 focus:outline-none focus:ring-1 focus:ring-gold-400 transition"
                                 required
                             />
+                            <p className="mt-1 text-[10px] text-white/45">
+                                {language === 'am' ? 'ኢትዮ ቴሌኮም (09...) ወይም ሳፋሪኮም (07...) · 10 አሃዝ' : 'Ethio Telecom (09...) or Safaricom (07...) · 10 digits'}
+                            </p>
                         </div>
 
                         {/* Explanatory Info Box */}

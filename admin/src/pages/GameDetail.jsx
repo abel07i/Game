@@ -1,9 +1,10 @@
 import { useState, useEffect } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import api from "../api";
+import { verifyDrawInBrowser } from "../utils/cryptoVerify";
 import {
   ArrowLeft, CheckCircle, XCircle, User, Edit, Trash2,
-  Play, Shield, Copy, Check, Hash, Key, X
+  Play, Shield, Copy, Check, Hash, Key, X, ShieldCheck
 } from "lucide-react";
 
 export default function GameDetail() {
@@ -47,6 +48,34 @@ export default function GameDetail() {
 
   const [actionLoading, setActionLoading] = useState(false);
   const [actionMsg, setActionMsg] = useState(null);
+  const [browserProof, setBrowserProof] = useState(null);
+  const [verifyingBrowser, setVerifyingBrowser] = useState(false);
+
+  const handleBrowserVerify = async () => {
+    if (!data?.game || verifyingBrowser) return;
+    setVerifyingBrowser(true);
+    try {
+      const g = data.game;
+      const nonRefunded = (data.tickets || []).filter(t => !t.is_refunded);
+      const winSeat = nonRefunded.find(t => t.is_winner || t.id === g.winner_ticket_id)?.seat_number ?? null;
+      const result = await verifyDrawInBrowser({
+        serverSeed: g.server_seed,
+        serverSeedHash: g.server_seed_hash,
+        clientSeed: g.client_seed,
+        nonce: g.nonce || 1,
+        tickets: nonRefunded,
+        roomId: g.id,
+        roomNumber: g.room_number,
+        algorithm: data.proof?.algorithm || g.draw_proof?.algorithm || "HMAC-SHA256-RS32-V2",
+        claimedSeatNumber: winSeat
+      });
+      setBrowserProof(result);
+    } catch (err) {
+      showActionMsg("error", err.message || "Browser WebCrypto verification failed");
+    } finally {
+      setVerifyingBrowser(false);
+    }
+  };
 
   const showActionMsg = (type, text) => {
     setActionMsg({ type, text });
@@ -125,7 +154,8 @@ export default function GameDetail() {
   if (loading) return <div className="loading-overlay"><div className="spinner"></div></div>;
   if (!data || !data.game) return <div className="empty-state">Game not found</div>;
 
-  const { game, tickets } = data;
+  const { game, tickets, proof } = data;
+  const activeProof = browserProof || proof;
   const isSettled = game.status === "settled";
   const isOpen = game.status === "open";
   const isCancelled = ["cancelled", "refunded"].includes(game.status);
@@ -286,12 +316,60 @@ export default function GameDetail() {
             <div className="card-title flex items-center gap-2">
               <Shield size={18} color="var(--accent)" /> Provably Fair Cryptographic Verification
             </div>
-            <span className="badge badge-accent" style={{ fontSize: 11 }}>HMAC-SHA256</span>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="badge badge-accent" style={{ fontSize: 11 }}>
+                {activeProof?.algorithm || "HMAC-SHA256"}
+              </span>
+              {isSettled && activeProof && (
+                <span className={`badge ${activeProof.verified ? "badge-success" : "badge-danger"}`} style={{ fontSize: 11 }}>
+                  {activeProof.verified ? "Cryptographically Verified" : "Verification Mismatch"}
+                </span>
+              )}
+              {!isSettled && game.server_seed_hash && (
+                <span className="badge badge-warning" style={{ fontSize: 11 }}>
+                  Pre-Commitment Locked
+                </span>
+              )}
+              {isSettled && game.server_seed && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={handleBrowserVerify}
+                  disabled={verifyingBrowser}
+                >
+                  <ShieldCheck size={14} />
+                  {verifyingBrowser ? "Verifying..." : browserProof ? "Re-verify in Browser" : "Verify in Browser (WebCrypto)"}
+                </button>
+              )}
+            </div>
           </div>
           <div className="card-body">
             <p className="text-sm text-muted mb-4">
-              The winner selection uses cryptographic seed commitments to guarantee deterministic and unmanipulated outcomes.
+              {activeProof?.algorithm === "HMAC-SHA256-RS32-V2"
+                ? "Uses pre-committed SHA-256 server seeds locked at room creation, deterministic participant client seeds, and unbiased 32-bit HMAC-SHA256 rejection sampling."
+                : "The winner selection uses cryptographic seed commitments to guarantee deterministic and unmanipulated outcomes."}
             </p>
+
+            {browserProof && (
+              <div
+                className="mb-4 p-3 rounded text-xs"
+                style={{
+                  background: browserProof.verified ? "var(--success-light)" : "var(--danger-light)",
+                  border: `1px solid ${browserProof.verified ? "var(--success)" : "var(--danger)"}`,
+                  color: browserProof.verified ? "var(--success)" : "var(--danger)",
+                }}
+              >
+                <div className="font-bold mb-1 flex items-center gap-2">
+                  <ShieldCheck size={15} />
+                  {browserProof.verified
+                    ? `Independent Browser WebCrypto Check Passed — Seat #${browserProof.computedSeatNumber} (Index ${browserProof.computedIndex})`
+                    : "Browser WebCrypto Verification Failed"}
+                </div>
+                <div className="font-mono" style={{ opacity: 0.9 }}>
+                  SHA-256(serverSeed) Match: {String(browserProof.seedHashMatches)} | ClientSeed Match: {String(browserProof.clientSeedMatches)} | Winning Seat Match: {String(browserProof.seatMatches)}
+                </div>
+              </div>
+            )}
 
             <div className="grid-2 gap-4">
               <div style={{ background: "var(--bg-glass)", padding: 14, borderRadius: "var(--radius-sm)", border: "1px solid var(--border)" }}>
@@ -323,19 +401,51 @@ export default function GameDetail() {
               </div>
 
               <div style={{ background: "var(--bg-glass)", padding: 14, borderRadius: "var(--radius-sm)", border: "1px solid var(--border)" }}>
-                <div className="text-xs text-muted mb-1">Client Seed</div>
+                <div className="flex-between mb-1">
+                  <span className="text-xs text-muted">Client Seed (Deterministic Transcript Hash)</span>
+                  {game.client_seed && (
+                    <button className="btn btn-ghost btn-sm" style={{ padding: "2px 6px", height: "auto" }} onClick={() => handleCopy("clientSeed", game.client_seed)}>
+                      {copiedKey === "clientSeed" ? <Check size={12} className="text-success" /> : <Copy size={12} />}
+                    </button>
+                  )}
+                </div>
                 <div className="font-mono text-xs" style={{ wordBreak: "break-all" }}>
-                  {game.client_seed || "equb-client-seed-v1"}
+                  {game.client_seed || "Generated from canonical ticket list at draw"}
                 </div>
               </div>
 
               <div style={{ background: "var(--bg-glass)", padding: 14, borderRadius: "var(--radius-sm)", border: "1px solid var(--border)" }}>
-                <div className="text-xs text-muted mb-1">Nonce & Winning Seat</div>
-                <div className="font-mono text-xs">
-                  Nonce: <span className="font-bold">{game.nonce || 1}</span> &nbsp;|&nbsp; Seat: <span className="text-success font-bold">#{winningSeat || "—"}</span>
+                <div className="text-xs text-muted mb-1">Rejection Sampling & Winning Seat</div>
+                <div className="font-mono text-xs" style={{ lineHeight: 1.6 }}>
+                  Nonce: <span className="font-bold">{game.nonce || 1}</span>
+                  {" | "}Seat: <span className="text-success font-bold">#{winningSeat || "—"}</span>
+                  {activeProof?.computedIndex != null && (
+                    <>
+                      <br />
+                      Index: <span className="font-bold">{activeProof.computedIndex}/{activeProof.totalTickets}</span>
+                      {" | "}Cursor: <span className="font-bold">{activeProof.cursor ?? 0}</span>
+                      {activeProof.sampleUint32 != null && (
+                        <> | Uint32: <span className="font-bold">{activeProof.sampleUint32}</span></>
+                      )}
+                    </>
+                  )}
                 </div>
               </div>
             </div>
+
+            {activeProof?.hmacHex && (
+              <div className="mt-4" style={{ background: "var(--bg-glass)", padding: 14, borderRadius: "var(--radius-sm)", border: "1px solid var(--border)" }}>
+                <div className="flex-between mb-1">
+                  <span className="text-xs text-muted">HMAC-SHA256 Output Digest</span>
+                  <button className="btn btn-ghost btn-sm" style={{ padding: "2px 6px", height: "auto" }} onClick={() => handleCopy("hmac", activeProof.hmacHex)}>
+                    {copiedKey === "hmac" ? <Check size={12} className="text-success" /> : <Copy size={12} />}
+                  </button>
+                </div>
+                <div className="font-mono text-xs" style={{ wordBreak: "break-all" }}>
+                  {activeProof.hmacHex}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

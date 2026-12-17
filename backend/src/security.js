@@ -29,18 +29,39 @@ function sanitizeText(val, maxLen = 500) {
 }
 
 /**
- * Validates an Ethiopian/international phone number.
- * Allows: 09xxxxxxxx, +2519xxxxxxxx, 07xxxxxxxx patterns, ASCII digits + and - only.
- * Returns the trimmed phone or null if invalid.
+ * Validates & normalizes an Ethiopian mobile phone number for the two authorized
+ * telecom operators: Ethio Telecom (09xxxxxxxx) and Safaricom Ethiopia (07xxxxxxxx).
+ * Accepts local 10-digit (09/07 + 8 digits) or international (+251/251/00251 + 9/7 + 8 digits),
+ * and returns canonical 10-digit format (e.g. 0911223344 or 0711223344), or null if invalid.
  */
-const PHONE_RE = /^[+\d][\d\s\-]{7,19}$/;
+const ETHIOPIA_LOCAL_PHONE_RE = /^0[79]\d{8}$/;
+const ETHIOPIA_INTL_PHONE_RE = /^(?:\+?251|00251)([79]\d{8})$/;
+
 function sanitizePhone(val) {
   if (typeof val !== 'string') return null;
   const trimmed = val.trim();
   // Reject non-ASCII characters (IDN/Unicode homograph attack prevention)
   if (/[^\x20-\x7e]/.test(trimmed)) return null;
-  if (!PHONE_RE.test(trimmed)) return null;
-  return trimmed;
+  const compact = trimmed.replace(/[\s\-()]/g, '');
+
+  if (ETHIOPIA_LOCAL_PHONE_RE.test(compact)) {
+    return compact;
+  }
+  const intlMatch = compact.match(ETHIOPIA_INTL_PHONE_RE);
+  if (intlMatch) {
+    return `0${intlMatch[1]}`;
+  }
+  return null;
+}
+
+function getEthiopianPhoneVariants(normalizedPhone) {
+  if (!normalizedPhone || !ETHIOPIA_LOCAL_PHONE_RE.test(normalizedPhone)) return [];
+  return [normalizedPhone, `+251${normalizedPhone.slice(1)}`, `251${normalizedPhone.slice(1)}`];
+}
+
+function getEthiopianTelecom(normalizedPhone) {
+  if (!normalizedPhone || !ETHIOPIA_LOCAL_PHONE_RE.test(normalizedPhone)) return null;
+  return normalizedPhone.startsWith('07') ? 'Safaricom' : 'Ethio Telecom';
 }
 
 /**
@@ -340,6 +361,8 @@ module.exports = {
   isValidUuid,
   sanitizeText,
   sanitizePhone,
+  getEthiopianPhoneVariants,
+  getEthiopianTelecom,
   sanitizeDisplayName,
   isOpenRedirectTarget,
   openRedirectGuard,

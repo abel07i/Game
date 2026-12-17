@@ -2,6 +2,7 @@ import { useEffect, useState, useRef, useMemo } from 'react';
 import { getSocket } from './socketManager';
 import { API_URL } from './config';
 import PasswordResetModal from './components/PasswordResetModal';
+import { formatEthiopianPhoneInput, validateEthiopianPhone } from './utils/phone';
 
 const INVITE_CODE_RE = /^[A-Z0-9_-]{3,32}$/;
 
@@ -620,7 +621,7 @@ export default function App() {
             loginBtn: "ግባ",
             regBtn: "ይመዝገቡ",
             fullName: "ሙሉ ስም (Full Name)",
-            phone: "ስልክ ቁጥር (Phone Number)",
+            phone: "ስልክ ቁጥር (09XXXXXXXX / 07XXXXXXXX)",
             pass: "የይለፍ ቃል (Password)",
             confirmPass: "የይለፍ ቃል ያረጋግጡ (Confirm Password)",
             forgotPass: "የይለፍ ቃል ረሱ?",
@@ -969,7 +970,7 @@ export default function App() {
             loginBtn: "Login",
             regBtn: "Register",
             fullName: "Full Name",
-            phone: "Phone Number",
+            phone: "Phone Number (09... / 07...)",
             pass: "Password",
             confirmPass: "Confirm Password",
             forgotPass: "Forgot Password?",
@@ -1329,7 +1330,8 @@ export default function App() {
                         setUserState(prev => prev ? { 
                             ...prev, 
                             balance: data.balance,
-                            referralBalance: data.referralBalance !== undefined ? data.referralBalance : (prev.referralBalance || 0)
+                            referralBalance: data.referralBalance !== undefined ? data.referralBalance : (prev.referralBalance || 0),
+                            gamesWon: data.gamesWon !== undefined ? Number(data.gamesWon) : (prev.gamesWon || 0)
                         } : prev);
                         // Also update localStorage so it's in sync
                         const saved = localStorage.getItem('fastderash_user');
@@ -1338,6 +1340,7 @@ export default function App() {
                                 const parsed = JSON.parse(saved);
                                 parsed.balance = data.balance;
                                 if (data.referralBalance !== undefined) parsed.referralBalance = data.referralBalance;
+                                if (data.gamesWon !== undefined) parsed.gamesWon = Number(data.gamesWon);
                                 localStorage.setItem('fastderash_user', JSON.stringify(parsed));
                             } catch { }
                         }
@@ -1516,6 +1519,7 @@ export default function App() {
                     room: data.roomId,
                     roomNumber: data.roomNumber,
                     groupSize: data.groupSize || roomObj?.groupSize || 10,
+                    serverSeedHash: data.serverSeedHash || roomObj?.serverSeedHash || null,
                     nextGameId: data.nextGameId,
                     nextRoomNumber: data.nextRoomNumber,
                     result: null
@@ -1558,6 +1562,11 @@ export default function App() {
                     winner_username: data.winnerUsername,
                     amount: data.netPayout,
                     seat_number: data.winnerSeatNumber,
+                    server_seed: data.serverSeed,
+                    server_seed_hash: data.serverSeedHash,
+                    client_seed: data.clientSeed,
+                    nonce: data.nonce,
+                    draw_proof: data.drawProof,
                     settled_at: new Date().toISOString()
                 }, ...prev.filter(r => r.id !== data.roomId)].slice(0, 10));
             }
@@ -1576,7 +1585,25 @@ export default function App() {
                 if (isWinner) {
                     triggerConfetti();
                     playWinnerVoice(winAmount, languageRef.current);
-                    setUser(u => u ? { ...u, balance: data.winnerBalance } : u);
+                    setUser(u => u ? {
+                        ...u,
+                        balance: data.winnerBalance,
+                        gamesWon: (Number(u.gamesWon) || 0) + 1
+                    } : u);
+                    // Sync authoritative wallet balance & gamesWon from server
+                    authFetch(`${API_URL}/api/v1/wallet/balance?mode=${mode}`)
+                        .then(r => r.json())
+                        .then(d => {
+                            if (d && d.balance !== undefined) {
+                                setUser(u => u ? {
+                                    ...u,
+                                    balance: d.balance,
+                                    referralBalance: d.referralBalance !== undefined ? d.referralBalance : (u.referralBalance || 0),
+                                    gamesWon: d.gamesWon !== undefined ? Number(d.gamesWon) : (u.gamesWon || 0)
+                                } : u);
+                            }
+                        })
+                        .catch(() => {});
                 } else if (participated) {
                     playLoserVoice(languageRef.current);
                 } else if ((drawModalRef.current.open && drawModalRef.current.room === data.roomId) || (seatModalRef.current.open && seatModalRef.current.room?.id === data.roomId)) {
@@ -1654,7 +1681,7 @@ export default function App() {
                         ...prev,
                         ownInviteCode: data.ownInviteCode,
                         totalInvites: data.stats?.totalInvited ?? prev.totalInvites,
-                        referralEarnings: data.stats?.totalCommissionEarned ?? prev.referralEarnings,
+                        referralEarnings: data.stats?.totalCommissionsEarned ?? data.stats?.totalCommissionEarned ?? prev.referralEarnings,
                         referralWalletBalance: data.referralWallet?.balance ?? 0
                     }));
                 }
@@ -1685,6 +1712,12 @@ export default function App() {
             if (data && typeof data.newReferralBalance === 'number') {
                 setUserState(prev => prev ? { ...prev, referralBalance: data.newReferralBalance } : prev);
             }
+            if (data && typeof data.amount === 'number') {
+                setInviteStats(prev => ({
+                    ...prev,
+                    referralEarnings: Number(prev.referralEarnings || 0) + Number(data.amount || 0)
+                }));
+            }
             playSeatBuy();
             triggerConfetti();
             const msg = languageRef.current === 'am'
@@ -1698,6 +1731,12 @@ export default function App() {
         const onCommissionReversed = (data) => {
             if (data && typeof data.newReferralBalance === 'number') {
                 setUserState(prev => prev ? { ...prev, referralBalance: data.newReferralBalance } : prev);
+            }
+            if (data && typeof data.amount === 'number') {
+                setInviteStats(prev => ({
+                    ...prev,
+                    referralEarnings: Math.max(0, Number(prev.referralEarnings || 0) - Number(data.amount || 0))
+                }));
             }
             const msg = languageRef.current === 'am'
                 ? `የጨዋታ #${data.roomNumber || ''} ስረዛ ምክንያት ${Number(data.amount).toFixed(2)} ብር ኮሚሽን ተመልሷል።`
@@ -1720,6 +1759,19 @@ export default function App() {
     useEffect(() => {
         if (user?.id && (activeTab === 'profile' || activeTab === 'wallet')) {
             fetchReferralDashboard();
+            authFetch(`${API_URL}/api/v1/wallet/balance?mode=${mode}`)
+                .then(res => res.json())
+                .then(data => {
+                    if (data && data.balance !== undefined) {
+                        setUser(u => u ? {
+                            ...u,
+                            balance: data.balance,
+                            referralBalance: data.referralBalance !== undefined ? data.referralBalance : (u.referralBalance || 0),
+                            gamesWon: data.gamesWon !== undefined ? Number(data.gamesWon) : (u.gamesWon || 0)
+                        } : u);
+                    }
+                })
+                .catch(() => {});
         }
     }, [activeTab, user?.id]);
 
@@ -1736,6 +1788,12 @@ export default function App() {
     const handleAuth = async (e) => {
         e?.preventDefault();
 
+        const phoneCheck = validateEthiopianPhone(formData.phoneNumber, language);
+        if (!phoneCheck.valid) {
+            showAlert(phoneCheck.error, 'error');
+            return;
+        }
+
         // Validate password confirmation for registration
         if (!isLogin && formData.password !== formData.confirmPassword) {
             showAlert(language === 'am' ? 'የይለፍ ቃሎች አይዛመዱም' : 'Passwords do not match', 'error');
@@ -1745,9 +1803,9 @@ export default function App() {
         try {
             const endpoint = isLogin ? 'login' : 'register';
             const payload = isLogin
-                ? { phoneNumber: formData.phoneNumber, password: formData.password }
+                ? { phoneNumber: phoneCheck.normalized, password: formData.password }
                 : {
-                    phoneNumber: formData.phoneNumber,
+                    phoneNumber: phoneCheck.normalized,
                     displayName: formData.displayName,
                     password: formData.password,
                     ...(formData.inviteCode?.trim() ? { inviteCode: formData.inviteCode.trim().toUpperCase() } : {})
@@ -1764,7 +1822,14 @@ export default function App() {
             }
             // Store token for authenticated API calls
             if (data.token) localStorage.setItem('fastderash_token', data.token);
-            setUser({ id: data.userId, name: data.username, balance: data.balance, inviteCode: data.inviteCode });
+            setUser({
+                id: data.userId,
+                name: data.username,
+                balance: data.balance,
+                referralBalance: data.referralBalance ?? 0,
+                gamesWon: data.gamesWon ?? 0,
+                inviteCode: data.inviteCode
+            });
             setMode(data.mode);
             if (!isLogin && data.inviteApplied) {
                 localStorage.removeItem('fastderash_ref');
@@ -2605,12 +2670,12 @@ export default function App() {
 
                                             return (
                                                 <div className="space-y-2 mt-1">
-                                                    <div className="flex items-center justify-between px-1 text-[11px] text-white/50 font-medium">
+                                                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-1 text-[11px] text-white/50 font-medium">
                                                         <span className="flex items-center gap-1.5">
                                                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
                                                             <span>{t('activePlayersRoom')}</span>
                                                         </span>
-                                                        <span>
+                                                        <span className="text-[10.5px]">
                                                             {playerGroups.length} {t('participants')} · {(activeRoom.seats || []).length}/{activeRoom.groupSize} {t('seatsLabel')}
                                                         </span>
                                                     </div>
@@ -2632,55 +2697,57 @@ export default function App() {
                                                             {playerGroups.map((p, idx) => {
                                                                 const isMe = Boolean(user && user.id && p.userId === user.id);
                                                                 const totalPaid = p.seats.length * activeRoom.ticketPrice;
+                                                                const sortedSeats = [...p.seats].sort((a, b) => a - b);
                                                                 return (
                                                                     <div
                                                                         key={p.userId || idx}
-                                                                        className={`flex items-center justify-between gap-2.5 p-2.5 rounded-xl border transition ${isMe
+                                                                        className={`flex flex-col gap-2 p-2.5 rounded-xl border transition min-w-0 ${isMe
                                                                                 ? 'bg-gradient-to-r from-emerald-950/40 via-surface-900 to-surface-900 border-emerald-500/40 shadow-sm'
                                                                                 : 'bg-surface-900/60 border-white/5 hover:border-white/10'
                                                                             }`}
                                                                     >
-                                                                        <div className="flex items-center gap-2.5 min-w-0">
-                                                                            <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${isMe
-                                                                                    ? 'bg-emerald-500 text-black shadow-md'
-                                                                                    : 'bg-gradient-to-br from-gold-500/20 to-amber-500/10 border border-gold-500/30 text-gold-400'
-                                                                                }`}>
-                                                                                {(p.username || 'P')[0].toUpperCase()}
-                                                                            </div>
-                                                                            <div className="min-w-0">
-                                                                                <div className="flex items-center gap-1.5 flex-wrap">
-                                                                                    <span className="text-xs font-bold text-white truncate max-w-[120px] sm:max-w-[160px]">
-                                                                                        {p.username}
-                                                                                    </span>
-                                                                                    {isMe && (
-                                                                                        <span className="text-[9px] font-black px-1.5 py-0.2 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
-                                                                                            {language === 'am' ? 'እርስዎ' : 'YOU'}
+                                                                        <div className="flex items-center justify-between gap-2 min-w-0">
+                                                                            <div className="flex items-center gap-2.5 min-w-0">
+                                                                                <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${isMe
+                                                                                        ? 'bg-emerald-500 text-black shadow-md'
+                                                                                        : 'bg-gradient-to-br from-gold-500/20 to-amber-500/10 border border-gold-500/30 text-gold-400'
+                                                                                    }`}>
+                                                                                    {(p.username || 'P')[0].toUpperCase()}
+                                                                                </div>
+                                                                                <div className="min-w-0">
+                                                                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                                                                        <span className="text-xs font-bold text-white truncate max-w-[140px] sm:max-w-[200px]">
+                                                                                            {p.username}
                                                                                         </span>
-                                                                                    )}
-                                                                                </div>
-                                                                                <div className="text-[10px] text-white/40 mt-0.5">
-                                                                                    {p.seats.length} {p.seats.length > 1 ? t('numbersPlural') : t('numberSingle')}
+                                                                                        {isMe && (
+                                                                                            <span className="text-[9px] font-black px-1.5 py-0.2 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shrink-0">
+                                                                                                {language === 'am' ? 'እርስዎ' : 'YOU'}
+                                                                                            </span>
+                                                                                        )}
+                                                                                    </div>
+                                                                                    <div className="text-[10px] text-white/45 mt-0.5">
+                                                                                        {p.seats.length} {p.seats.length > 1 ? t('numbersPlural') : t('numberSingle')}
+                                                                                    </div>
                                                                                 </div>
                                                                             </div>
-                                                                        </div>
 
-                                                                        <div className="flex flex-col items-end shrink-0 gap-1">
-                                                                            <div className="flex flex-wrap items-center justify-end gap-1">
-                                                                                {p.seats.sort((a, b) => a - b).map(num => (
-                                                                                    <span
-                                                                                        key={num}
-                                                                                        className={`text-[10.5px] font-mono font-black px-1.5 py-0.5 rounded-md border ${isMe
-                                                                                                ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
-                                                                                                : 'bg-gold-500/10 border-gold-500/20 text-gold-400'
-                                                                                            }`}
-                                                                                    >
-                                                                                        #{num.toString().padStart(2, '0')}
-                                                                                    </span>
-                                                                                ))}
-                                                                            </div>
-                                                                            <span className="text-[9.5px] font-medium text-white/50">
+                                                                            <span className="text-[11px] font-bold font-mono text-white/70 shrink-0 whitespace-nowrap">
                                                                                 {totalPaid % 1 === 0 ? totalPaid.toLocaleString() : totalPaid.toFixed(2)} {t('birLabel')}
                                                                             </span>
+                                                                        </div>
+
+                                                                        <div className="flex flex-wrap items-center gap-1 pt-1.5 border-t border-white/5">
+                                                                            {sortedSeats.map(num => (
+                                                                                <span
+                                                                                    key={num}
+                                                                                    className={`text-[10px] font-mono font-black px-1.5 py-0.5 rounded-md border ${isMe
+                                                                                            ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                                                                                            : 'bg-gold-500/10 border-gold-500/20 text-gold-400'
+                                                                                        }`}
+                                                                                >
+                                                                                    #{num.toString().padStart(2, '0')}
+                                                                                </span>
+                                                                            ))}
                                                                         </div>
                                                                     </div>
                                                                 );
@@ -2834,13 +2901,44 @@ export default function App() {
                                                                 {!isLogin && (
                                                                     <input type="text" placeholder={t('fullName')} required value={formData.displayName} onChange={e => setFormData({ ...formData, displayName: e.target.value })} className="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-3 text-sm text-white placeholder-white/30 focus:border-equb-500/50 focus:outline-none focus:ring-1 focus:ring-equb-500/50 transition" />
                                                                 )}
-                                                                <input type="text" placeholder={t('phone')} required value={formData.phoneNumber} onChange={e => setFormData({ ...formData, phoneNumber: e.target.value })} className="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-3 text-sm text-white placeholder-white/30 focus:border-equb-500/50 focus:outline-none focus:ring-1 focus:ring-equb-500/50 transition" />
+                                                                <div>
+                                                                    <div className="relative">
+                                                                        <input
+                                                                            type="tel"
+                                                                            inputMode="numeric"
+                                                                            maxLength={10}
+                                                                            pattern="0[79][0-9]{8}"
+                                                                            placeholder={t('phone')}
+                                                                            required
+                                                                            value={formData.phoneNumber}
+                                                                            onChange={e => setFormData({ ...formData, phoneNumber: formatEthiopianPhoneInput(e.target.value) })}
+                                                                            className="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-3 pr-28 text-sm font-mono text-white placeholder-white/30 focus:border-equb-500/50 focus:outline-none focus:ring-1 focus:ring-equb-500/50 transition"
+                                                                        />
+                                                                        <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5 pointer-events-none">
+                                                                            {formData.phoneNumber.startsWith('09') && (
+                                                                                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                                                                    Ethio Telecom
+                                                                                </span>
+                                                                            )}
+                                                                            {formData.phoneNumber.startsWith('07') && (
+                                                                                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-lime-500/15 text-lime-300 border border-lime-500/30">
+                                                                                    Safaricom
+                                                                                </span>
+                                                                            )}
+                                                                            <span className={`text-[10px] font-mono ${formData.phoneNumber.length === 10 ? 'text-emerald-400 font-bold' : 'text-white/35'}`}>
+                                                                                {formData.phoneNumber.length}/10
+                                                                            </span>
+                                                                        </div>
+                                                                    </div>
+                                                                    <p className={`mt-1 px-1 text-[10px] ${formData.phoneNumber.length >= 2 && !formData.phoneNumber.startsWith('09') && !formData.phoneNumber.startsWith('07') ? 'text-red-400 font-semibold' : 'text-white/40'}`}>
+                                                                        {formData.phoneNumber.length >= 2 && !formData.phoneNumber.startsWith('09') && !formData.phoneNumber.startsWith('07')
+                                                                            ? (language === 'am' ? 'በ 09 (ኢትዮ ቴሌኮም) ወይም በ 07 (ሳፋሪኮም) መጀመር አለበት' : 'Must start with 09 (Ethio Telecom) or 07 (Safaricom)')
+                                                                            : (language === 'am' ? 'ኢትዮ ቴሌኮም (09...) ወይም ሳፋሪኮም (07...) · 10 አሃዝ ብቻ' : 'Ethio Telecom (09...) or Safaricom (07...) · 10 digits only')}
+                                                                    </p>
+                                                                </div>
                                                                 <input type="password" placeholder={t('pass')} required value={formData.password} onChange={e => setFormData({ ...formData, password: e.target.value })} className="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-3 text-sm text-white placeholder-white/30 focus:border-equb-500/50 focus:outline-none focus:ring-1 focus:ring-equb-500/50 transition" />
                                                                 {!isLogin && (
-                                                                    <>
-                                                                        <input type="password" placeholder={t('confirmPass')} required value={formData.confirmPassword} onChange={e => setFormData({ ...formData, confirmPassword: e.target.value })} className="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-3 text-sm text-white placeholder-white/30 focus:border-equb-500/50 focus:outline-none focus:ring-1 focus:ring-equb-500/50 transition" />
-                                                                        <input type="text" placeholder={t('inviteOptionalPlaceholder')} value={formData.inviteCode} onChange={e => setFormData({ ...formData, inviteCode: e.target.value.toUpperCase() })} className="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-3 text-sm font-mono uppercase text-white placeholder-white/30 focus:border-equb-500/50 focus:outline-none focus:ring-1 focus:ring-equb-500/50 transition" />
-                                                                    </>
+                                                                    <input type="password" placeholder={t('confirmPass')} required value={formData.confirmPassword} onChange={e => setFormData({ ...formData, confirmPassword: e.target.value })} className="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-3 text-sm text-white placeholder-white/30 focus:border-equb-500/50 focus:outline-none focus:ring-1 focus:ring-equb-500/50 transition" />
                                                                 )}
                                                                 {isLogin && (
                                                                     <button type="button" onClick={() => setIsForgotPassword(true)} className="w-full text-right text-xs text-equb-400 hover:text-equb-300 transition">{t('forgotPass')}</button>
@@ -3054,44 +3152,44 @@ export default function App() {
                                                                         setWizard({ ...wizard, groupSize: size, seatNumbers: [1] });
                                                                         openRoomSeatPicker(size, wizard.jackpot);
                                                                     }}
-                                                                    className={`w-full flex items-center justify-between px-4 py-3 rounded-xl border transition-all active:scale-[0.99] text-left ${isSelected
+                                                                    className={`w-full flex items-center justify-between gap-1.5 sm:gap-2 px-2.5 py-2 sm:px-4 sm:py-3 rounded-xl border transition-all active:scale-[0.99] text-left ${isSelected
                                                                             ? 'border-equb-400 bg-equb-500/10 ring-1 ring-equb-400/40 shadow-md shadow-equb-500/10'
                                                                             : 'border-white/8 bg-white/[0.03] hover:border-white/20 hover:bg-white/[0.07]'
                                                                         }`}
                                                                 >
                                                                     {/* Left: player count */}
-                                                                    <div className="flex items-baseline gap-1.5 min-w-[80px]">
-                                                                        <span className={`text-2xl font-black tracking-tight leading-none ${isSelected ? 'text-equb-300' : 'text-white'}`}>
+                                                                    <div className="flex items-baseline gap-1 sm:gap-1.5 min-w-[58px] sm:min-w-[80px] shrink-0">
+                                                                        <span className={`text-base sm:text-2xl font-black tracking-tight leading-none ${isSelected ? 'text-equb-300' : 'text-white'}`}>
                                                                             {size}
                                                                         </span>
-                                                                        <span className="text-xs font-semibold text-white/50">
+                                                                        <span className="text-[10px] sm:text-xs font-semibold text-white/50">
                                                                             {t('playersCountLabel')}
                                                                         </span>
                                                                     </div>
 
                                                                     {/* Center: entry price */}
-                                                                    <div className="flex items-baseline justify-center gap-1.5 flex-1 px-3">
-                                                                        <span className="text-xs text-white/45 font-medium shrink-0">
+                                                                    <div className="flex items-baseline justify-center gap-1 sm:gap-1.5 flex-1 min-w-0 px-1 sm:px-3">
+                                                                        <span className="text-[10px] sm:text-xs text-white/45 font-medium shrink-0">
                                                                             {t('entryBtnLabel')}
                                                                         </span>
-                                                                        <span className={`text-base font-black font-mono ${isSelected ? 'text-gold-400' : 'text-gold-400/90'}`}>
+                                                                        <span className={`text-xs sm:text-base font-black font-mono whitespace-nowrap ${isSelected ? 'text-gold-400' : 'text-gold-400/90'}`}>
                                                                             {perPlayer % 1 === 0 ? perPlayer.toLocaleString() : perPlayer.toFixed(2)}
                                                                         </span>
-                                                                        <span className="text-xs font-semibold text-white/50">
+                                                                        <span className="text-[10px] sm:text-xs font-semibold text-white/50 shrink-0">
                                                                             {t('birLabel')}
                                                                         </span>
                                                                     </div>
 
                                                                     {/* Right: status badge + chevron */}
-                                                                    <div className="flex items-center gap-2 shrink-0">
-                                                                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${hasOpenRoom
+                                                                    <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+                                                                        <span className={`inline-flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] font-bold border whitespace-nowrap ${hasOpenRoom
                                                                                 ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
                                                                                 : 'bg-white/5 text-white/30 border-white/10'
                                                                             }`}>
-                                                                            <span className={`w-1.5 h-1.5 rounded-full ${hasOpenRoom ? 'bg-emerald-400 animate-pulse' : 'bg-white/30'}`} />
+                                                                            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${hasOpenRoom ? 'bg-emerald-400 animate-pulse' : 'bg-white/30'}`} />
                                                                             {hasOpenRoom ? (t('liveLabel')) : (t('waitLabel'))}
                                                                         </span>
-                                                                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="text-white/30"><path d="m9 18 6-6-6-6" /></svg>
+                                                                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0 text-white/30"><path d="m9 18 6-6-6-6" /></svg>
                                                                     </div>
                                                                 </button>
                                                             );
@@ -3812,7 +3910,10 @@ export default function App() {
                                                 <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
                                                 <span>{t('playWallet')}</span>
                                             </div>
-                                            <div className="text-base sm:text-lg font-black text-white">0 <span className="text-[10px] font-bold text-white/40">{t('birLabel')}</span></div>
+                                            <div className="text-base sm:text-lg font-black text-white">
+                                                {(user && user.balance != null ? Number(user.balance).toLocaleString(undefined, { maximumFractionDigits: 2 }) : '0')}{' '}
+                                                <span className="text-[10px] font-bold text-white/40">{t('birLabel')}</span>
+                                            </div>
                                         </div>
 
                                         {/* Games Won */}
@@ -3821,7 +3922,9 @@ export default function App() {
                                                 <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"></path><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"></path><path d="M4 22h16"></path><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"></path><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"></path><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"></path></svg>
                                                 <span>{t('gamesWon')}</span>
                                             </div>
-                                            <div className="text-base sm:text-lg font-black text-white">0</div>
+                                            <div className="text-base sm:text-lg font-black text-white">
+                                                {Number(user?.gamesWon ?? 0).toLocaleString()}
+                                            </div>
                                         </div>
 
                                         {/* Total Invites */}
@@ -3830,7 +3933,9 @@ export default function App() {
                                                 <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><line x1="19" y1="8" x2="19" y2="14"></line><line x1="22" y1="11" x2="16" y2="11"></line></svg>
                                                 <span>{t('totalInvites')}</span>
                                             </div>
-                                            <div className="text-base sm:text-lg font-black text-white">{inviteStats.totalInvites}</div>
+                                            <div className="text-base sm:text-lg font-black text-white">
+                                                {Number(referralDashboard?.stats?.totalInvited ?? inviteStats.totalInvites ?? 0).toLocaleString()}
+                                            </div>
                                         </div>
 
                                         {/* Invite Earnings */}
@@ -3839,7 +3944,10 @@ export default function App() {
                                                 <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="1" x2="12" y2="23"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
                                                 <span>{t('totalEarnings')}</span>
                                             </div>
-                                            <div className="text-base sm:text-lg font-black text-white">{inviteStats.referralEarnings} <span className="text-[10px] font-bold text-white/40">{t('birLabel')}</span></div>
+                                            <div className="text-base sm:text-lg font-black text-white">
+                                                {Number(referralDashboard?.stats?.totalCommissionsEarned ?? inviteStats.referralEarnings ?? 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}{' '}
+                                                <span className="text-[10px] font-bold text-white/40">{t('birLabel')}</span>
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
@@ -3893,7 +4001,7 @@ export default function App() {
                                             <div className="text-[10px] text-white/40 mt-1">
                                                 {language === 'am' ? 'ጠቅላላ የተገኘ ገቢ:' : 'Lifetime Earned:'}{' '}
                                                 <strong className="text-white/80 font-mono">
-                                                    {Number(referralDashboard?.stats?.totalCommissionEarned ?? inviteStats.referralEarnings).toLocaleString(undefined, { minimumFractionDigits: 2 })} ETB
+                                                    {Number(referralDashboard?.stats?.totalCommissionsEarned ?? inviteStats.referralEarnings ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
                                                 </strong>
                                             </div>
                                         </div>
