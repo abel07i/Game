@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS system_config (
 
 INSERT INTO system_config (config_key, config_value) VALUES
     ('PLATFORM_FEE_RATE', '0.15'),
+    ('MIN_DEPOSIT_AMOUNT', '50.00'),
     ('MIN_WITHDRAWAL_AMOUNT', '10.00'),
     ('MAX_WITHDRAWAL_AMOUNT', '50000.00'),
     ('MAX_PENDING_WITHDRAWALS', '1'),

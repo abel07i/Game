@@ -23,8 +23,12 @@ const poolConfig = process.env.DATABASE_URL
 const pool = new Pool(poolConfig);
 
 // Test the connection
+let hasLoggedDbConnect = false;
 pool.on('connect', () => {
-  console.log('📦 Connected to PostgreSQL database');
+  if (!hasLoggedDbConnect) {
+    hasLoggedDbConnect = true;
+    console.log('📦 Connected to PostgreSQL database');
+  }
 });
 
 pool.on('error', (err) => {

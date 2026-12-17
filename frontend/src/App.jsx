@@ -900,7 +900,7 @@ export default function App() {
             waitForDraw: "10 ደቂቃ ወይም ሙሉ",
             winLabel: "ማሸነፍ!",
             step1Title: "ክፍሉን ይምረጡ",
-            step1Desc: "ወደ ክፍሎች (Rooms) ገብተው የሚፈልጉትን የሽልማት መጠን (ከ500 - 50,000 ብር) እና የተጫዋቾች ብዛት (ከ5 - 80 ተጫዋቾች) ይምረጡ።",
+            step1Desc: "ወደ ክፍሎች (Rooms) ገብተው የሚፈልጉትን የሽልማት መጠን (ከ500 - 20,000 ብር) እና የተጫዋቾች ብዛት (ከ5 - 80 ተጫዋቾች) ይምረጡ።",
             step1Tip1: "ለበጀትዎ ተስማሚ የሆነ ሽልማት ይምረጡ",
             step1Tip2: "ክፍሉ ከመሙላቱ በፊት ቦታዎን ይያዙ",
             step2Title: "ቁጥሮች ይምረጡ",
@@ -1246,7 +1246,7 @@ export default function App() {
             waitForDraw: "10 Min or Full",
             winLabel: "Win!",
             step1Title: "Choose Your Room",
-            step1Desc: "Open the Rooms tab, pick your preferred prize pool (500 - 50,000 Birr), and choose how many players (5 - 80) you want in the room.",
+            step1Desc: "Open the Rooms tab, pick your preferred prize pool (500 - 20,000 Birr), and choose how many players (5 - 80) you want in the room.",
             step1Tip1: "Select a prize pool that matches your budget",
             step1Tip2: "Join before the room fills up",
             step2Title: "Pick Your Numbers",
@@ -1873,6 +1873,22 @@ export default function App() {
         const remainingSeatsInRoom = Math.max(0, room.groupSize - (room.filledSeats || 0));
         const remainingAllowed = Math.max(0, Math.min(maxAllowed - myExistingSeatsCount, remainingSeatsInRoom));
         return { maxAllowed, myExistingSeatsCount, remainingSeatsInRoom, remainingAllowed };
+    };
+
+    const PRIZE_ENTRY_AMOUNTS = [500, 1000, 2000, 3000, 5000, 10000, 20000];
+
+    const PLAYER_SIZES_BY_JACKPOT = {
+        3000: [60, 50, 40, 30, 20, 15, 10, 5],
+        10000: [80, 50, 10, 5],
+    };
+
+    const getPlayerSizesForJackpot = (jackpotAmt) => {
+        return PLAYER_SIZES_BY_JACKPOT[Math.round(Number(jackpotAmt))] || [80, 50, 40, 20, 15, 10, 5];
+    };
+
+    const calculateEntryPrice = (jackpotAmt, groupSize) => {
+        const size = Number(groupSize) || 1;
+        return Number((Number(jackpotAmt) / size).toFixed(2));
     };
 
     const getTierCategory = (jackpotAmt) => {
@@ -3068,12 +3084,16 @@ export default function App() {
                                                 </div>
 
                                                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-1.5 sm:gap-2.5">
-                                                    {[500, 1000, 2000, 5000, 10000, 20000, 50000].map(amt => (
+                                                    {PRIZE_ENTRY_AMOUNTS.map(amt => (
                                                         <button
                                                             key={amt}
                                                             type="button"
                                                             onClick={() => {
-                                                                setWizard({ ...wizard, jackpot: amt });
+                                                                const validSizes = getPlayerSizesForJackpot(amt);
+                                                                const nextSize = validSizes.includes(wizard.groupSize)
+                                                                    ? wizard.groupSize
+                                                                    : (validSizes.includes(10) ? 10 : validSizes[0]);
+                                                                setWizard({ ...wizard, jackpot: amt, groupSize: nextSize });
                                                                 setWizardStep(2);
                                                             }}
                                                             className={`relative flex flex-col items-center justify-center p-2 sm:p-3.5 rounded-lg sm:rounded-xl border transition-all active:scale-95 ${wizard.jackpot === amt
@@ -3103,7 +3123,16 @@ export default function App() {
                                                     </div>
                                                     <button
                                                         type="button"
-                                                        onClick={() => setWizardStep(2)}
+                                                        onClick={() => {
+                                                            const validSizes = getPlayerSizesForJackpot(wizard.jackpot);
+                                                            const nextSize = validSizes.includes(wizard.groupSize)
+                                                                ? wizard.groupSize
+                                                                : (validSizes.includes(10) ? 10 : validSizes[0]);
+                                                            if (nextSize !== wizard.groupSize) {
+                                                                setWizard({ ...wizard, groupSize: nextSize });
+                                                            }
+                                                            setWizardStep(2);
+                                                        }}
                                                         className="px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg sm:rounded-xl bg-gradient-to-r from-gold-400 to-gold-500 text-black font-black text-xs sm:text-sm transition active:scale-95 hover:shadow-lg hover:shadow-gold-500/30 flex items-center justify-center gap-1.5"
                                                     >
                                                         <span>{t('continueBtn')}</span>
@@ -3115,15 +3144,18 @@ export default function App() {
 
                                         {/* ── STEP 2: Choose Players & Join ── */}
                                         {wizardStep === 2 && (() => {
-                                            const PLAYER_SIZES = [80, 50, 40, 20, 15, 10, 5];
-                                            const pricePerPlayer = wizard.jackpot / wizard.groupSize;
+                                            const PLAYER_SIZES = getPlayerSizesForJackpot(wizard.jackpot);
+                                            const activeGroupSize = PLAYER_SIZES.includes(wizard.groupSize)
+                                                ? wizard.groupSize
+                                                : (PLAYER_SIZES.includes(10) ? 10 : PLAYER_SIZES[0]);
+                                            const pricePerPlayer = calculateEntryPrice(wizard.jackpot, activeGroupSize);
                                             const matchingRoom = liveRealRooms.find(r =>
-                                                r.groupSize === wizard.groupSize &&
+                                                r.groupSize === activeGroupSize &&
                                                 Math.round(r.targetJackpot) === Math.round(wizard.jackpot) &&
                                                 (r.status === 'open' || r.status === 'drawing')
                                             );
                                             const filled = matchingRoom ? (matchingRoom.filledSeats || 0) : 0;
-                                            const isFull = filled >= wizard.groupSize;
+                                            const isFull = filled >= activeGroupSize;
                                             return (
                                                 <section className="glass rounded-xl sm:rounded-2xl p-2.5 sm:p-5">
                                                     {/* Header with Title and Back Badge */}
@@ -3151,8 +3183,8 @@ export default function App() {
                                                     {/* Player Size List Rows */}
                                                     <div className="space-y-2">
                                                         {PLAYER_SIZES.map(size => {
-                                                            const perPlayer = wizard.jackpot / size;
-                                                            const isSelected = wizard.groupSize === size;
+                                                            const perPlayer = calculateEntryPrice(wizard.jackpot, size);
+                                                            const isSelected = activeGroupSize === size;
                                                             const hasOpenRoom = liveRealRooms.some(r =>
                                                                 r.groupSize === size &&
                                                                 Math.round(r.targetJackpot) === Math.round(wizard.jackpot) &&
@@ -3221,7 +3253,7 @@ export default function App() {
                                                             <div className="px-1 sm:px-2">
                                                                 <p className="text-[8px] sm:text-[9px] uppercase tracking-wider text-white/40 font-bold">{t('playersCountLabel')}</p>
                                                                 <p className="text-[11px] sm:text-sm font-black text-white mt-0.5">
-                                                                    {wizard.groupSize} <span className="text-[8px] sm:text-[10px] font-normal text-white/40">{t('playersCountLabel')}</span>
+                                                                    {activeGroupSize} <span className="text-[8px] sm:text-[10px] font-normal text-white/40">{t('playersCountLabel')}</span>
                                                                 </p>
                                                             </div>
                                                             <div className="px-1 sm:px-2">
@@ -3236,7 +3268,7 @@ export default function App() {
                                                                 onClick={() => {
                                                                     if (!user) { requireLogin(); return; }
                                                                     if (matchingRoom.status === 'drawing') {
-                                                                        setDrawModal({ open: true, room: matchingRoom.id, roomNumber: matchingRoom.roomNumber, result: null });
+                                                                        setDrawModal({ open: true, room: matchingRoom.id, roomNumber: matchingRoom.roomNumber, groupSize: matchingRoom.groupSize, result: null });
                                                                         return;
                                                                     }
                                                                     setSeatModal({ open: true, room: matchingRoom, selectedSeats: [] });
@@ -3255,7 +3287,7 @@ export default function App() {
                                                                         </span>
                                                                     </div>
                                                                     <div className="w-full bg-white/10 rounded-full h-1 mt-1 overflow-hidden">
-                                                                        <div className="h-full rounded-full bg-gradient-to-r from-equb-500 to-gold-400 transition-all" style={{ width: `${Math.min(100, (filled / wizard.groupSize) * 100)}%` }} />
+                                                                        <div className="h-full rounded-full bg-gradient-to-r from-equb-500 to-gold-400 transition-all" style={{ width: `${Math.min(100, (filled / activeGroupSize) * 100)}%` }} />
                                                                     </div>
                                                                 </div>
                                                                 <div className="flex items-center justify-between sm:justify-end gap-1.5 shrink-0">
@@ -3265,7 +3297,7 @@ export default function App() {
                                                                         </span>
                                                                     ) : (
                                                                         <span className="text-emerald-400 font-mono text-[9px] font-semibold bg-emerald-950/70 border border-emerald-500/30 px-1 py-0.5 rounded">
-                                                                            {filled >= wizard.groupSize ? (language === 'am' ? 'ሙሉ' : 'Full') : `${wizard.groupSize - filled} ${t('remaining')}`}
+                                                                            {filled >= activeGroupSize ? (language === 'am' ? 'ሙሉ' : 'Full') : `${activeGroupSize - filled} ${t('remaining')}`}
                                                                         </span>
                                                                     )}
                                                                     <button
@@ -3279,7 +3311,7 @@ export default function App() {
                                                             </div>
                                                         ) : (
                                                             <div
-                                                                onClick={() => openRoomSeatPicker(wizard.groupSize, wizard.jackpot)}
+                                                                onClick={() => openRoomSeatPicker(activeGroupSize, wizard.jackpot)}
                                                                 className="border-t border-white/10 px-2 sm:px-3.5 py-2 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 bg-emerald-950/20 hover:bg-emerald-900/30 cursor-pointer transition"
                                                             >
                                                                 <div className="flex items-center gap-1.5 text-[10px] sm:text-xs text-emerald-400">
@@ -3393,7 +3425,7 @@ export default function App() {
                                                                             key={room.id}
                                                                             onClick={() => {
                                                                                 if (!user) { requireLogin(); return; }
-                                                                                if (room.status === 'drawing') { setDrawModal({ open: true, room: room.id, roomNumber: room.roomNumber, result: null }); return; }
+                                                                                if (room.status === 'drawing') { setDrawModal({ open: true, room: room.id, roomNumber: room.roomNumber, groupSize: room.groupSize, result: null }); return; }
                                                                                 setSeatModal({ open: true, room, selectedSeats: [] });
                                                                             }}
                                                                             disabled={isFull && room.status !== 'drawing'}
