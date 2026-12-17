@@ -25,10 +25,6 @@ export default function GameDetail() {
     error: ""
   });
 
-  useEffect(() => {
-    fetchGame();
-  }, [id]);
-
   const fetchGame = () => {
     setLoading(true);
     api.getGame(id)
@@ -38,6 +34,10 @@ export default function GameDetail() {
       })
       .finally(() => setLoading(false));
   };
+
+  useEffect(() => {
+    fetchGame();
+  }, [id]);
 
   const handleCopy = (key, text) => {
     if (!text) return;

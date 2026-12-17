@@ -50,6 +50,11 @@ export default function Games() {
 
   const initialFilters = { search: "", status: "", tier: "", page: 1 };
 
+  const showToast = (type, message) => {
+    setToast({ type, message });
+    setTimeout(() => setToast(null), 4000);
+  };
+
   const fetchGames = (activeFilters = filters) => {
     setLoading(true);
     const cleanParams = Object.fromEntries(
@@ -64,11 +69,6 @@ export default function Games() {
   useEffect(() => {
     fetchGames(filters);
   }, [filters.page, filters.status, filters.tier]);
-
-  const showToast = (type, message) => {
-    setToast({ type, message });
-    setTimeout(() => setToast(null), 4000);
-  };
 
   const handleSearch = (e) => {
     e.preventDefault();

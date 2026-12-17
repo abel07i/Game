@@ -119,9 +119,10 @@ export default function Withdrawals() {
   const [copiedId, setCopiedId] = useState(null);
   const [toast, setToast] = useState(null);
 
-  useEffect(() => {
-    fetchWithdrawals();
-  }, []);
+  const showToast = (type, message) => {
+    setToast({ type, message });
+    setTimeout(() => setToast(null), 4000);
+  };
 
   const fetchWithdrawals = () => {
     setLoading(true);
@@ -136,6 +137,10 @@ export default function Withdrawals() {
       })
       .finally(() => setLoading(false));
   };
+
+  useEffect(() => {
+    fetchWithdrawals();
+  }, []);
 
   const fetchAuditLogs = async () => {
     setAuditLoading(true);
@@ -154,11 +159,6 @@ export default function Withdrawals() {
     const next = !auditOpen;
     setAuditOpen(next);
     if (next) fetchAuditLogs();
-  };
-
-  const showToast = (type, message) => {
-    setToast({ type, message });
-    setTimeout(() => setToast(null), 4000);
   };
 
   const handleCopy = (text, key) => {

@@ -490,6 +490,7 @@ app.post('/api/v1/auth/register', registerLimiter, async (req, res) => {
     res.json({
       userId,
       username: displayName,
+      phoneNumber,
       balance,
       referralBalance: 0,
       gamesWon: 0,
@@ -527,7 +528,7 @@ app.post('/api/v1/auth/login', loginLimiter, async (req, res) => {
     const phoneVariants = getEthiopianPhoneVariants(phoneNumber);
 
     const userRes = await db.query(
-      `SELECT id, display_name, password_hash, is_active, invite_code FROM users WHERE phone_number = ANY($1)`,
+      `SELECT id, display_name, phone_number, password_hash, is_active, invite_code FROM users WHERE phone_number = ANY($1)`,
       [phoneVariants]
     );
 
@@ -562,7 +563,7 @@ app.post('/api/v1/auth/login', loginLimiter, async (req, res) => {
     // Update last login
     await db.query(`UPDATE users SET last_login_at = NOW() WHERE id = $1`, [user.id]);
 
-    res.json({ userId: user.id, username: user.display_name, balance, referralBalance, gamesWon, mode: 'real', token, inviteCode: ownInviteCode });
+    res.json({ userId: user.id, username: user.display_name, phoneNumber: user.phone_number, balance, referralBalance, gamesWon, mode: 'real', token, inviteCode: ownInviteCode });
   } catch (err) {
     console.error('Login error:', err);
     res.status(500).json({ error: 'Login failed' });
@@ -931,7 +932,7 @@ app.post('/api/v1/user/invite', playerMiddleware, walletLimiter, async (req, res
 app.get('/api/v1/config', async (req, res) => {
   try {
     const [sysConfig, quotaRows] = await Promise.all([
-      db.query(`SELECT * FROM system_config WHERE config_key IN ('TELEBIRR_PHONE', 'TELEBIRR_NAME', 'MIN_WITHDRAWAL_AMOUNT', 'MAX_WITHDRAWAL_AMOUNT')`),
+      db.query(`SELECT * FROM system_config WHERE config_key IN ('TELEBIRR_PHONE', 'TELEBIRR_NAME', 'MIN_DEPOSIT_AMOUNT', 'MIN_WITHDRAWAL_AMOUNT', 'MAX_WITHDRAWAL_AMOUNT')`),
       db.query(`SELECT group_size, max_seats_per_user FROM seat_quotas ORDER BY group_size`)
     ]);
     const configMap = sysConfig.rows.reduce((acc, row) => ({ ...acc, [row.config_key]: row.config_value }), {});
@@ -942,6 +943,7 @@ app.get('/api/v1/config', async (req, res) => {
     res.json({
       telebirrPhone: configMap.TELEBIRR_PHONE || '',
       telebirrName: configMap.TELEBIRR_NAME || '',
+      minDeposit: Math.max(50, parseFloat(configMap.MIN_DEPOSIT_AMOUNT || '50') || 50),
       minWithdrawal: parseFloat(configMap.MIN_WITHDRAWAL_AMOUNT || '500'),
       maxWithdrawal: parseFloat(configMap.MAX_WITHDRAWAL_AMOUNT || '50000'),
       seatQuotas
@@ -990,10 +992,11 @@ app.post('/api/v1/wallet/deposit/telebirr', playerMiddleware, walletLimiter, asy
     }
 
     const cfgResult = await db.query(
-      "SELECT config_key, config_value FROM system_config WHERE config_key IN ('VERIFY_ET_API_KEY', 'TELEBIRR_PHONE', 'TELEBIRR_NAME')"
+      "SELECT config_key, config_value FROM system_config WHERE config_key IN ('VERIFY_ET_API_KEY', 'TELEBIRR_PHONE', 'TELEBIRR_NAME', 'MIN_DEPOSIT_AMOUNT')"
     );
     const cfgMap = {};
     for (const r of cfgResult.rows) cfgMap[r.config_key] = r.config_value;
+    const minDepositAmount = Math.max(50, parseFloat(cfgMap.MIN_DEPOSIT_AMOUNT || '50') || 50);
 
     const apiKey = cfgMap.VERIFY_ET_API_KEY || process.env.VERIFY_ET_API_KEY;
     if (!apiKey) {
@@ -1075,6 +1078,10 @@ app.post('/api/v1/wallet/deposit/telebirr', playerMiddleware, walletLimiter, asy
       throw new Error('Transaction verified but could not parse amount securely');
     }
 
+    if (parsedAmount < minDepositAmount) {
+      throw new Error(`Minimum deposit amount is ${minDepositAmount} Birr (received ${parsedAmount} Birr). Please deposit ${minDepositAmount} Birr or above.`);
+    }
+
     const balance = await walletLedger.depositTelebirr(userId, rawTxId, parsedAmount, mode);
 
     res.json({ success: true, balance, depositedAmount: parsedAmount });
@@ -1086,8 +1093,9 @@ app.post('/api/v1/wallet/deposit/telebirr', playerMiddleware, walletLimiter, asy
 app.post('/api/v1/wallet/order', playerMiddleware, async (req, res) => {
   try {
     const { amount } = req.body;
-    if (!amount || parseFloat(amount) <= 0) {
-      return res.status(400).json({ error: 'Valid amount is required' });
+    const parsedOrderAmount = parseFloat(amount);
+    if (!Number.isFinite(parsedOrderAmount) || parsedOrderAmount < 50) {
+      return res.status(400).json({ error: 'Minimum deposit amount is 50 Birr and above' });
     }
     const orderRef = 'ORD-' + Date.now().toString(36).toUpperCase() + '-' + Math.floor(100 + Math.random() * 900);
     const configRes = await db.query("SELECT config_key, config_value FROM system_config WHERE config_key IN ('TELEBIRR_PHONE', 'TELEBIRR_NAME')");
@@ -1340,7 +1348,14 @@ app.post('/api/v1/wallet/withdraw/:id/cancel', playerMiddleware, walletLimiter, 
 
     const newBalance = parseFloat(refundRes.rows[0].new_balance);
 
-    // Mark withdrawal request as cancelled
+    // Mark withdrawal request as cancelled & reverse original pending transaction if tracked
+    if (request.transaction_id) {
+      await client.query(
+        `UPDATE transactions SET status = 'reversed' WHERE id = $1`,
+        [request.transaction_id]
+      );
+    }
+
     await client.query(
       `UPDATE withdrawal_requests 
        SET status = 'cancelled', notes = 'Cancelled by player', updated_at = NOW() 

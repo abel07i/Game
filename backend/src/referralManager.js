@@ -1,4 +1,5 @@
 const db = require('./db');
+const { sanitizePhone, sanitizeText } = require('./security');
 
 const DEFAULT_COMMISSION_RATE = 0.01; // 1% default lifetime referral commission
 const MIN_COMMISSION_RATE = 0.00;
@@ -562,17 +563,24 @@ class ReferralManager {
       throw new Error(`Maximum withdrawal per request is ${maxAmount.toLocaleString()} ETB.`);
     }
 
-    // 2. Lookup user & validate phone
+    const ALLOWED_PAYMENT_METHODS = new Set(['telebirr', 'cbe']);
+    const normalizedMethod = typeof paymentMethod === 'string' && ALLOWED_PAYMENT_METHODS.has(paymentMethod.trim().toLowerCase())
+      ? paymentMethod.trim().toLowerCase()
+      : 'telebirr';
+    const cleanHolderName = sanitizeText(String(accountHolderName || ''), 100) || null;
+
+    // 2. Lookup user & validate Ethiopian phone
     const userRes = await db.query(`SELECT phone_number, display_name, is_active FROM users WHERE id = $1`, [userId]);
     if (userRes.rows.length === 0 || userRes.rows[0].is_active === false) {
       throw new Error('Account inactive or not found.');
     }
 
-    const payPhone = (typeof phoneNumber === 'string' && phoneNumber.trim()) 
-      ? phoneNumber.trim() 
+    const rawPayPhone = (typeof phoneNumber === 'string' && phoneNumber.trim())
+      ? phoneNumber.trim()
       : (userRes.rows[0].phone_number || '').trim();
-    if (!payPhone || payPhone.length < 9 || payPhone.length > 20) {
-      throw new Error('A valid phone number is required for payout.');
+    const payPhone = sanitizePhone(rawPayPhone);
+    if (!payPhone) {
+      throw new Error('Please enter a valid 10-digit Ethiopian phone number (09XXXXXXXX or 07XXXXXXXX) for payout.');
     }
 
     const client = await db.getClient();
@@ -592,13 +600,13 @@ class ReferralManager {
       const wallet = walRes.rows[0];
       const currentBalance = parseFloat(wallet.balance);
 
-      // 4. Enforce pending limit inside lock
+      // 4. Enforce pending limit across user withdrawals inside lock
       const pendingRes = await client.query(
-        `SELECT COUNT(*) FROM withdrawal_requests WHERE user_id = $1 AND wallet_type = 'referral' AND status = 'pending'`,
+        `SELECT COUNT(*) FROM withdrawal_requests WHERE user_id = $1 AND status = 'pending'`,
         [userId]
       );
       if (parseInt(pendingRes.rows[0].count, 10) >= maxPending) {
-        throw new Error('You already have a pending referral withdrawal request. Please wait for it to be processed.');
+        throw new Error('You already have a pending withdrawal request. Please wait for it to be processed or cancel it first.');
       }
 
       if (currentBalance < withdrawAmount) {
@@ -618,7 +626,7 @@ class ReferralManager {
       );
 
       // 6. Record in transactions ledger
-      const note = `Referral commission withdrawal to ${payPhone} via ${paymentMethod} (Pending Admin Review)`;
+      const note = `Referral commission withdrawal to ${payPhone} via ${normalizedMethod} (Pending Admin Review)`;
       const txRes = await client.query(
         `INSERT INTO transactions 
            (wallet_id, tx_type, amount, direction, running_balance, reference_note)
@@ -636,7 +644,7 @@ class ReferralManager {
          VALUES 
            ($1, $2, $3, 'pending', $4, $5, 'referral', $6)
          RETURNING *`,
-        [userId, withdrawAmount, payPhone, paymentMethod, accountHolderName || null, txId]
+        [userId, withdrawAmount, payPhone, normalizedMethod, cleanHolderName, txId]
       );
 
       await client.query('COMMIT');

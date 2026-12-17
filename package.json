@@ -1,15 +1,20 @@
 {
   "name": "fast-equb-game",
   "version": "1.0.0",
-  "description": "Fast Equb - All-in-one dev launcher",
+  "private": true,
+  "description": "Fast Equb - Platform launcher & build scripts",
+  "engines": {
+    "node": ">=18.0.0"
+  },
   "scripts": {
-    "build": "npm --prefix backend install --omit=dev && npm --prefix frontend install && npm --prefix frontend run build && npm --prefix admin install && npm --prefix admin run build",
+    "build": "npm --prefix backend install --omit=dev && npm --prefix frontend install --include=dev && npm --prefix frontend run build && npm --prefix admin install --include=dev && npm --prefix admin run build",
     "build:frontend": "npm --prefix frontend run build",
     "build:admin": "npm --prefix admin run build",
+    "lint": "npm --prefix frontend run lint && npm --prefix admin run lint",
     "start": "node backend/server.js",
-    "dev": "start \"Backend\" cmd /k \"cd backend && npm run dev\" && start \"Frontend\" cmd /k \"cd frontend && npm run dev\" && start \"Admin\" cmd /k \"cd admin && npm run dev\"",
-    "backend": "cd backend && npm run dev",
-    "frontend": "cd frontend && npm run dev",
-    "admin": "cd admin && npm run dev"
+    "dev": "start \"Backend\" cmd /k \"npm --prefix backend run dev\" && start \"Frontend\" cmd /k \"npm --prefix frontend run dev\" && start \"Admin\" cmd /k \"npm --prefix admin run dev\"",
+    "backend": "npm --prefix backend run dev",
+    "frontend": "npm --prefix frontend run dev",
+    "admin": "npm --prefix admin run dev"
   }
 }

@@ -412,6 +412,7 @@ export default function App() {
     const [confirmOpenRoom, setConfirmOpenRoom] = useState(false);
     const [walletModal, setWalletModal] = useState({ open: false, action: null, amount: '', transactionId: '', loading: false });
     const [walletTabState, setWalletTabState] = useState({ active: 'deposit', amount: '', transactionId: '', phone: '', walletType: 'real', loading: false });
+    const [receiptZoomOpen, setReceiptZoomOpen] = useState(false);
     const [myWithdrawals, setMyWithdrawals] = useState([]);
     const [inviteCodeInput, setInviteCodeInput] = useState(() => getSafeStoredInviteCode());
     const [appliedInvite, setAppliedInvite] = useState(false);
@@ -421,7 +422,7 @@ export default function App() {
     const [referralDashboard, setReferralDashboard] = useState(null);
     const [referralLoading, setReferralLoading] = useState(false);
     const [referralViewTab, setReferralViewTab] = useState('overview');
-    const [systemConfig, setSystemConfig] = useState({ telebirrPhone: '0949626463', telebirrName: 'Abel Wondmeneh', minWithdrawal: 500, maxWithdrawal: 50000, seatQuotas: null });
+    const [systemConfig, setSystemConfig] = useState({ telebirrPhone: '0949626463', telebirrName: 'Abel Wondmeneh', minDeposit: 50, minWithdrawal: 500, maxWithdrawal: 50000, seatQuotas: null });
     const [wizard, setWizard] = useState({ groupSize: 10, seatNumbers: [1], jackpot: 500 });
     const [wizardStep, setWizardStep] = useState(1); // 1 = choose prize, 2 = choose players & join
     const [roomSubTab, setRoomSubTab] = useState('players'); // 'players' | 'results' inside active room
@@ -759,7 +760,7 @@ export default function App() {
             tierVIP: "ቪአይፒ",
             tierStandard: "መደበኛ",
             realMoneyDesc: "እውነተኛ ገንዘብ · በቴሌብር ያስገቡ · ከእውነተኛ ተጫዋቾች ጋር ይጫወቱ",
-            maxPicksDesc: (max, price, gs) => `ከፍተኛ ${max} ምርጫ · ${price} ብር / ቁጥር · ሁሉም ሲሞሉ ይጀምራል`,
+            maxPicksDesc: (max, price) => `ከፍተኛ ${max} ምርጫ · ${price} ብር / ቁጥር · ሁሉም ሲሞሉ ይጀምራል`,
             prizePool: "የሽልማት ፈንድ",
             entryLabel: "መግቢያ",
             playersLabel: "ተጫዋቾች",
@@ -899,19 +900,19 @@ export default function App() {
             waitForDraw: "10 ደቂቃ ወይም ሙሉ",
             winLabel: "ማሸነፍ!",
             step1Title: "ክፍሉን ይምረጡ",
-            step1Desc: "ወደ ክፍሎች ይሂዱ እና የሚፈልጉትን ጨዋታ ይምረጡ። ከተለያዩ ሽልማቶች (500 - 50,000 ብር) እና የተጫዋቾች ብዛት (5 - 80 ተጫዋቾች) መምረጥ ይችላሉ።",
+            step1Desc: "ወደ ክፍሎች (Rooms) ገብተው የሚፈልጉትን የሽልማት መጠን (ከ500 - 50,000 ብር) እና የተጫዋቾች ብዛት (ከ5 - 80 ተጫዋቾች) ይምረጡ።",
             step1Tip1: "ለበጀትዎ ተስማሚ የሆነ ሽልማት ይምረጡ",
             step1Tip2: "ክፍሉ ከመሙላቱ በፊት ቦታዎን ይያዙ",
             step2Title: "ቁጥሮች ይምረጡ",
-            step2Desc: "ከሚገኙት መቀመጫዎች ውስጥ ቁጥሮችን ይምረጡ። 1 ወይም ከዚያ በላይ መቀመጫዎችን መምረጥ ይችላሉ። ብዙ መቀመጫዎችን በመረጡ ቁጥር የማሸነፍ እድልዎ ይጨምራል።",
+            step2Desc: "ከተዘረዘሩት ክፍት ቁጥሮች 1 ወይም ከዚያ በላይ መቀመጫዎችን ይምረጡ። ብዙ ቁጥሮችን ሲመርጡ የማሸነፍ እድልዎ በዚያው ልክ ይጨምራል!",
             step2Tip1: "አንድ ክፍል ከሞላ፣ ሌላ ክፍት ክፍል ወዲያውኑ ይምረጡ",
             step2Tip2: "ተጨማሪ መቀመጫዎች = ከፍተኛ የማሸነፍ እድል",
             step3Title: "ለዕጣ ጊዜ ይጠብቁ (እስከ 10 ደቂቃ)",
-            step3Desc: "የመጀመሪያው ተጫዋች ሲገባ ክፍሉ እስኪሞላ እስከ 10 ደቂቃ ይጠብቃል። ክፍሉ ቀድሞ ከሞላ ወዲያውኑ ይጀምራል፤ 10 ደቂቃ ካለፈ ግን ቢያንስ 2 ተጫዋቾች ካሉ ጨዋታው በገቡት ተጫዋቾች ብዛት በራስ-ሰር ይጀምራል።",
+            step3Desc: "የመጀመሪያው ተጫዋች ሲገባ ክፍሉ እስኪሞላ እስከ 10 ደቂቃ ይጠብቃል። ክፍሉ ቶሎ ከሞላ ወዲያውኑ ይጀምራል፤ 10 ደቂቃው ሲያልቅ ደግሞ ቢያንስ 2 የተለያዩ ተጫዋቾች ካሉ በገቡት ተጫዋቾች ብዛት በራስ-ሰር ይጀምራል!",
             step3Tip1: "ሽልማቱ የሚሰላው በትክክል በገቡት ተጫዋቾች ብዛት ነው",
-            step3Tip2: "ዕጣው በክሪፕቶ (Provably Fair) በግልጽነት ይወጣል",
+            step3Tip2: "ዕጣው 100% ፍትሃዊ እና ለሁሉም በግልጽ የሚታይ ነው",
             step4Title: "ማሸነፍ እና ፈጣን ክፍያ!",
-            step4Desc: "ቁጥርዎ ከወጣ አሸንፈዋል! ሽልማትዎ (85% ንጹህ ድርሻ) ወዲያውኑ ወደ ዋሌትዎ ገቢ ይሆናል። ካላሸነፉም በቀጣዩ ጨዋታ እንደገና ይሞክሩ!",
+            step4Desc: "የመረጡት ቁጥር ከወጣ አሸናፊ ነዎት! ከጠቅላላ ሽልማቱ 85% (ከ15% የአገልግሎት ክፍያ በኋላ) ወዲያውኑ ወደ ዋሌትዎ ይገባል። ከ500 ብር ጀምሮ በቴሌብር ማውጣት ይችላሉ፤ ጓደኞችዎ ሲያሸንፉም 1% ኮሚሽን ያገኛሉ!",
             step4Tip1: "ሽልማት ወዲያውኑ ወደ መለያዎ ገቢ ይሆናል",
             step4Tip2: "ከ500 ብር ጀምሮ በማንኛውም ጊዜ በቴሌብር ያውጡ",
             youWinLabel: "አሸንፈዋል!",
@@ -1106,7 +1107,7 @@ export default function App() {
             tierVIP: "VIP",
             tierStandard: "Standard",
             realMoneyDesc: "Real money · Deposit via Telebirr · Play with real players",
-            maxPicksDesc: (max, price, gs) => `Max ${max} picks · ${price} Birr / number · starts when full`,
+            maxPicksDesc: (max, price) => `Max ${max} picks · ${price} Birr / number · starts when full`,
             prizePool: "PRIZE POOL",
             entryLabel: "ENTRY",
             playersLabel: "PLAYERS",
@@ -1245,19 +1246,19 @@ export default function App() {
             waitForDraw: "10 Min or Full",
             winLabel: "Win!",
             step1Title: "Choose Your Room",
-            step1Desc: "Go to Rooms and choose your game. Pick from different prize pools (500 - 50,000 Birr) and room sizes (5-80 players).",
+            step1Desc: "Open the Rooms tab, pick your preferred prize pool (500 - 50,000 Birr), and choose how many players (5 - 80) you want in the room.",
             step1Tip1: "Select a prize pool that matches your budget",
             step1Tip2: "Join before the room fills up",
             step2Title: "Pick Your Numbers",
-            step2Desc: "Select numbers from the available seats. You can choose 1 or more seats. The more seats you pick, the higher your chances to win!",
+            step2Desc: "Tap 1 or more open number seats from the board to join. Picking more seats increases your chance of winning the round!",
             step2Tip1: "If a room fills up, pick another open room immediately",
             step2Tip2: "More seats = Higher winning odds",
             step3Title: "Wait for the Draw (Up to 10 Min)",
-            step3Desc: "When the first player joins, the room waits up to 10 minutes to fill up. If full, it starts immediately; after 10 minutes (with 2+ players), it starts automatically with the joined players!",
+            step3Desc: "Once the first player joins, the room waits up to 10 minutes to fill up. If full earlier, it starts right away; after 10 minutes (with 2+ different players), it starts automatically with the players who joined!",
             step3Tip1: "Prize pool scales with the actual joined players",
-            step3Tip2: "Every draw is Provably Fair and transparent",
+            step3Tip2: "Every draw is 100% fair, random, and transparent for all players",
             step4Title: "Win & Instant Payout",
-            step4Desc: "If your number is drawn, you win! Your net prize (85% of the pool) is credited straight to your wallet. Didn't win? Join the next round anytime!",
+            step4Desc: "If your number is drawn, you win! Your net payout (85% after the 15% service fee) is added instantly to your wallet. Withdraw via Telebirr starting from 500 Birr, plus earn 1% lifetime commission when friends win!",
             step4Tip1: "Winnings are credited instantly to your wallet",
             step4Tip2: "Withdraw via Telebirr anytime starting from 500 Birr",
             youWinLabel: "You Win!",
@@ -1309,10 +1310,11 @@ export default function App() {
         fetch(`${API_URL}/api/v1/config`)
             .then(res => res.json())
             .then(data => {
-                if (data.telebirrPhone || data.telebirrName || data.seatQuotas || data.minWithdrawal) {
+                if (data.telebirrPhone || data.telebirrName || data.seatQuotas || data.minWithdrawal || data.minDeposit) {
                     setSystemConfig(prev => ({
                         telebirrPhone: data.telebirrPhone || prev.telebirrPhone || '0949626463',
                         telebirrName: data.telebirrName || prev.telebirrName || 'Abel Wondmeneh',
+                        minDeposit: Number(data.minDeposit) || prev.minDeposit || 50,
                         minWithdrawal: Number(data.minWithdrawal) || prev.minWithdrawal || 500,
                         maxWithdrawal: Number(data.maxWithdrawal) || prev.maxWithdrawal || 50000,
                         seatQuotas: data.seatQuotas || prev.seatQuotas
@@ -1591,7 +1593,7 @@ export default function App() {
                         gamesWon: (Number(u.gamesWon) || 0) + 1
                     } : u);
                     // Sync authoritative wallet balance & gamesWon from server
-                    authFetch(`${API_URL}/api/v1/wallet/balance?mode=${mode}`)
+                    authFetch(`${API_URL}/api/v1/wallet/balance?mode=${modeRef.current || 'real'}`)
                         .then(r => r.json())
                         .then(d => {
                             if (d && d.balance !== undefined) {
@@ -1825,6 +1827,7 @@ export default function App() {
             setUser({
                 id: data.userId,
                 name: data.username,
+                phoneNumber: data.phoneNumber || phoneCheck.normalized,
                 balance: data.balance,
                 referralBalance: data.referralBalance ?? 0,
                 gamesWon: data.gamesWon ?? 0,
@@ -2068,8 +2071,15 @@ export default function App() {
             if (walletTabState.walletType === 'referral') {
                 payload.walletType = 'referral';
             }
-            if (walletTabState.phone) {
-                payload.phoneNumber = walletTabState.phone.trim();
+            const targetPhone = (walletTabState.phone || user?.phoneNumber || '').trim();
+            if (targetPhone) {
+                const payoutPhoneCheck = validateEthiopianPhone(targetPhone, language);
+                if (!payoutPhoneCheck.valid) {
+                    showAlert(payoutPhoneCheck.error, 'warning');
+                    setWalletTabState(prev => ({ ...prev, loading: false }));
+                    return;
+                }
+                payload.phoneNumber = payoutPhoneCheck.normalized;
             }
         }
 
@@ -3543,7 +3553,14 @@ export default function App() {
                                                         {systemConfig.telebirrName}
                                                     </div>
                                                 </div>
-                                                <p className="text-white/40 text-[10px] sm:text-xs mt-2.5">{t('sendViaTelebirr')}</p>
+                                                <div className="flex items-center justify-between gap-2 mt-2.5 flex-wrap">
+                                                    <p className="text-white/40 text-[10px] sm:text-xs">{t('sendViaTelebirr')}</p>
+                                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gold-500/15 border border-gold-500/30 text-gold-300 text-[10px] font-bold whitespace-nowrap">
+                                                        {language === 'am'
+                                                            ? `ዝቅተኛ ገቢ: ${systemConfig.minDeposit || 50} ብር እና ከዚያ በላይ`
+                                                            : `Min Deposit: ${systemConfig.minDeposit || 50} Birr+`}
+                                                    </span>
+                                                </div>
                                             </div>
 
                                             {/* Transaction number only Card */}
@@ -3568,6 +3585,73 @@ export default function App() {
                                                         {walletTabState.loading ? t('verifying') : t('verifyAndDeposit')}
                                                     </button>
                                                 </form>
+                                            </div>
+
+                                            {/* Visual Guide: How to Find Your Telebirr Transaction Number */}
+                                            <div className="bg-surface-900/75 border border-white/10 p-3.5 sm:p-4 rounded-xl sm:rounded-2xl space-y-3">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <h4 className="text-xs sm:text-sm font-bold text-equb-400 flex items-center gap-1.5">
+                                                        <span>ℹ️</span>
+                                                        <span>
+                                                            {language === 'am'
+                                                                ? 'የትራንዛክሽን ቁጥር (Transaction Number) እንዴት ማግኘት ይቻላል?'
+                                                                : 'How to Get Your Telebirr Transaction Number'}
+                                                        </span>
+                                                    </h4>
+                                                </div>
+
+                                                <div className="flex flex-col sm:flex-row gap-3 items-start">
+                                                    <ol className="flex-1 space-y-2 text-[11px] sm:text-xs text-white/75 leading-relaxed">
+                                                        <li className="flex items-start gap-2">
+                                                            <span className="w-5 h-5 rounded-full bg-gold-500/20 text-gold-400 font-black text-[10px] flex items-center justify-center shrink-0 mt-0.5">1</span>
+                                                            <span>
+                                                                {language === 'am'
+                                                                    ? `በቴሌብር መተግበሪያ ወይም *127# ከ ${systemConfig.minDeposit || 50} ብር ጀምሮ ወደ ${systemConfig.telebirrPhone} (${systemConfig.telebirrName}) ይላኩ።`
+                                                                    : `Send ${systemConfig.minDeposit || 50} Birr or more via Telebirr App or *127# to ${systemConfig.telebirrPhone} (${systemConfig.telebirrName}).`}
+                                                            </span>
+                                                        </li>
+                                                        <li className="flex items-start gap-2">
+                                                            <span className="w-5 h-5 rounded-full bg-gold-500/20 text-gold-400 font-black text-[10px] flex items-center justify-center shrink-0 mt-0.5">2</span>
+                                                            <span>
+                                                                {language === 'am'
+                                                                    ? 'ክፍያው እንደተሳካ ("Successful") በሚመጣው ደረሰኝ ላይ በቀይ የተከበበውን Transaction Number (ለምሳሌ፡ DLH5OHK5Y5) ይመልከቱ።'
+                                                                    : 'On the "Successful" receipt screen, look for "Transaction Number:" circled in red (example: DLH5OHK5Y5).'}
+                                                            </span>
+                                                        </li>
+                                                        <li className="flex items-start gap-2">
+                                                            <span className="w-5 h-5 rounded-full bg-gold-500/20 text-gold-400 font-black text-[10px] flex items-center justify-center shrink-0 mt-0.5">3</span>
+                                                            <span>
+                                                                {language === 'am'
+                                                                    ? 'ወይም ከቴሌብር በሚደርስዎት የSMS መልዕክት ውስጥ "Your transaction number is ..." የሚለውን ኮድ ይቅዱ።'
+                                                                    : 'Or copy the code from your Telebirr SMS ("Your transaction number is DLH5OHK5Y5...").'}
+                                                            </span>
+                                                        </li>
+                                                        <li className="flex items-start gap-2">
+                                                            <span className="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 font-black text-[10px] flex items-center justify-center shrink-0 mt-0.5">4</span>
+                                                            <span>
+                                                                {language === 'am'
+                                                                    ? 'ያንን ቁጥር ብቻ ከላይ ባለው ሳጥን ውስጥ አስገብተው "Verify & Deposit" ይጫኑ — ገንዘብዎ ወዲያውኑ ገቢ ይሆናል።'
+                                                                    : 'Paste only that Transaction Number in the box above and tap "Verify & Deposit" to credit your wallet instantly.'}
+                                                            </span>
+                                                        </li>
+                                                    </ol>
+
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setReceiptZoomOpen(true)}
+                                                        className="w-36 sm:w-32 mx-auto sm:mx-0 shrink-0 group relative rounded-xl overflow-hidden border border-gold-500/30 bg-black/50 shadow-lg hover:border-gold-400 transition cursor-zoom-in"
+                                                        title={language === 'am' ? 'ምስሉን ለማጉላት ይንኩ' : 'Tap to enlarge example'}
+                                                    >
+                                                        <img
+                                                            src="/telebirr-receipt-guide.jpg"
+                                                            alt="Telebirr receipt example showing Transaction Number"
+                                                            className="w-full h-auto object-cover group-hover:scale-[1.03] transition-transform"
+                                                        />
+                                                        <div className="bg-black/80 py-1 px-1.5 text-[9px] font-bold text-gold-300 text-center border-t border-white/10">
+                                                            🔍 {language === 'am' ? 'ለማጉላት ይንኩ' : 'Tap to Zoom'}
+                                                        </div>
+                                                    </button>
+                                                </div>
                                             </div>
                                         </div>
                                     )}
@@ -3700,11 +3784,14 @@ export default function App() {
                                                             <label className="block text-white/50 text-[10px] font-bold uppercase mb-1">Telebirr Payout Phone</label>
                                                             <input
                                                                 type="tel"
+                                                                inputMode="numeric"
+                                                                maxLength={10}
+                                                                pattern="0[79][0-9]{8}"
                                                                 disabled={Boolean(pendingWithdrawal)}
                                                                 value={walletTabState.phone !== undefined && walletTabState.phone !== '' ? walletTabState.phone : (user?.phoneNumber || '')}
-                                                                onChange={e => setWalletTabState({ ...walletTabState, phone: e.target.value })}
+                                                                onChange={e => setWalletTabState({ ...walletTabState, phone: formatEthiopianPhoneInput(e.target.value) })}
                                                                 className="w-full bg-black/60 border border-white/10 rounded-xl px-3.5 py-2.5 sm:py-3 text-sm font-mono text-white focus:outline-none focus:border-gold-500 transition placeholder-white/20 disabled:opacity-50"
-                                                                placeholder="09xxxxxxxx or +2519xxxxxxxx"
+                                                                placeholder="09XXXXXXXX or 07XXXXXXXX"
                                                             />
                                                         </div>
 
@@ -4589,6 +4676,37 @@ export default function App() {
                                     </div>
                                 </div>
 
+                                {/* Quick Start Strip */}
+                                <div className="bg-[#121513] rounded-2xl border border-gold-400/20 p-4 sm:p-5 shadow-lg">
+                                    <div className="flex items-center justify-between gap-2 mb-3">
+                                        <span className="text-xs sm:text-sm font-black text-gold-400 flex items-center gap-2">
+                                            ⚡ {language === 'am' ? 'መጀመሪያ: መለያ ይፍጠሩ እና 50+ ብር ያስገቡ' : 'First: Create Account & Deposit 50+ Birr'}
+                                        </span>
+                                    </div>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs sm:text-sm">
+                                        <div className="bg-black/35 border border-white/10 rounded-xl p-3">
+                                            <div className="font-bold text-white mb-1">
+                                                📱 {language === 'am' ? '1. በስልክ ቁጥር ይመዝገቡ' : '1. Register with Phone'}
+                                            </div>
+                                            <p className="text-white/65 leading-relaxed">
+                                                {language === 'am'
+                                                    ? 'ባለ 10 አሃዝ የኢትዮጵያ ስልክ ቁጥር (09... ኢትዮ ቴሌኮም ወይም 07... ሳፋሪኮም) በመጠቀም ይመዝገቡ።'
+                                                    : 'Sign up using your 10-digit Ethiopian number (09... Ethio Telecom or 07... Safaricom).'}
+                                            </p>
+                                        </div>
+                                        <div className="bg-black/35 border border-white/10 rounded-xl p-3">
+                                            <div className="font-bold text-white mb-1">
+                                                💸 {language === 'am' ? '2. በቴሌብር ገንዘብ ያስገቡ (ከ50 ብር ጀምሮ)' : '2. Deposit via Telebirr (Min 50 Birr)'}
+                                            </div>
+                                            <p className="text-white/65 leading-relaxed">
+                                                {language === 'am'
+                                                    ? 'ወደ ዋሌት -> ገንዘብ አስገባ ገብተው በቴሌብር ከላኩ በኋላ በደረሰኙ ላይ ያለውን Transaction Number (ምሳሌ: DLH5OHK5Y5) ያስገቡ።'
+                                                    : 'Go to Wallet -> Deposit, transfer via Telebirr, then enter the receipt Transaction Number (e.g. DLH5OHK5Y5).'}
+                                            </p>
+                                        </div>
+                                    </div>
+                                </div>
+
                                 {/* Steps */}
                                 <div className="space-y-3 sm:space-y-4">
 
@@ -4603,12 +4721,10 @@ export default function App() {
                                                         <span className="text-white font-bold text-sm sm:text-base">{t('step1Title')}</span>
                                                     </div>
                                                 </div>
-                                                <p className="text-white/55 text-xs sm:text-sm leading-relaxed">
-                                                    {language === 'am'
-                                                        ? 'ወደ ክፍሎች ይሂዱ እና ወዲያውኑ ከየትኛው ክፍል የሚጫወቱት ይምረጡ። ከተለያዩ ሽልማቶች እና ተጫዋቾች ብዛት ይምረጡ።'
-                                                        : 'Go to Rooms tab and choose your game. Pick from different prize amounts (500 - 50,000 Birr) and player counts (5-80 players).'}
+                                                <p className="text-white/65 text-xs sm:text-sm leading-relaxed">
+                                                    {t('step1Desc')}
                                                 </p>
-                                                <ul className="text-xs sm:text-sm text-white/70 space-y-1.5 mt-1">
+                                                <ul className="text-xs sm:text-sm text-white/75 space-y-1.5 mt-1">
                                                     <li className="flex items-start gap-2">
                                                         <span className="text-green-400 font-bold mt-0.5">✓</span>
                                                         <span>{t('step1Tip1')}</span>
@@ -4638,19 +4754,17 @@ export default function App() {
                                                         <span className="text-white font-bold text-sm sm:text-base">{t('step2Title')}</span>
                                                     </div>
                                                 </div>
-                                                <p className="text-white/55 text-xs sm:text-sm leading-relaxed">
-                                                    {language === 'am'
-                                                        ? 'ሚገኙት መቀመጫዎች ውስጥ ቁጥሮችን ይምረጡ። 1 ወይም ከዚያ በላይ መቀመጫዎችን መምረጥ ይችላሉ። ብዙ መቀመጫዎችን በመረጡ ቁጥር የማሸነፍ እድሉ ከፍ ያለ ይሆናል።'
-                                                        : 'Select numbers from the available seats. You can choose 1 or more seats. The more seats you pick, the higher your chances to win!'}
+                                                <p className="text-white/65 text-xs sm:text-sm leading-relaxed">
+                                                    {t('step2Desc')}
                                                 </p>
-                                                <ul className="text-xs sm:text-sm text-white/70 space-y-1.5 mt-1">
+                                                <ul className="text-xs sm:text-sm text-white/75 space-y-1.5 mt-1">
                                                     <li className="flex items-start gap-2">
                                                         <span className="text-green-400 font-bold mt-0.5">✓</span>
                                                         <span>{t('step2Tip1')}</span>
                                                     </li>
                                                     <li className="flex items-start gap-2">
                                                         <span className="text-green-400 font-bold mt-0.5">✓</span>
-                                                        <span>{language === 'am' ? 'ተጨማሪ መቀመጫዎች = ተጨማሪ የማሸነፍ እድል' : 'More seats = More chances to win'}</span>
+                                                        <span>{t('step2Tip2')}</span>
                                                     </li>
                                                 </ul>
                                             </div>
@@ -4673,12 +4787,16 @@ export default function App() {
                                                         <span className="text-white font-bold text-sm sm:text-base">{t('step3Title')}</span>
                                                     </div>
                                                 </div>
-                                                <p className="text-white/55 text-xs sm:text-sm leading-relaxed">
-                                                    {language === 'am'
-                                                        ? 'ሁሉም ተጫዋቾች መቀመጫቸውን እንደመረጡ፣ ዕጣው ወዲያው ይጀምራል! የኬኖ ማሽን ከሁሉም መቀመጫዎች ውስጥ አንድ አሸናፊ ቁጥሮችን ሲመርጥ ማያ ገጹን ይመልከቱ።'
-                                                        : 'Once all players have selected their seats, the draw begins automatically! Watch the screen as the keno machine picks one winning number from all the available seats.'}
+                                                <p className="text-white/65 text-xs sm:text-sm leading-relaxed">
+                                                    {t('step3Desc')}
                                                 </p>
-                                                <ul className="text-xs sm:text-sm text-white/70 space-y-1.5 mt-1">
+                                                <div className="bg-orange-500/10 border border-orange-500/25 rounded-xl px-3 py-2 text-xs text-orange-200 leading-relaxed">
+                                                    <span className="font-bold text-orange-300">💡 {language === 'am' ? 'ቀላል ምሳሌ:' : 'Simple Example:'} </span>
+                                                    {language === 'am'
+                                                        ? 'የ500 ብር ክፍል (100 ብር/መቀመጫ) ውስጥ 5 ተጫዋቾች ከገቡ ሽልማቱ 500 ብር ይሆናል። ከ10 ደቂቃ በኋላ 2 ተጫዋቾች ብቻ ከገቡ ግን በነሱ ተጀምሮ ሽልማቱ 200 ብር ይሆናል።'
+                                                        : 'In a 500 Birr room (100/seat), 5 players make a 500 Birr pool. If only 2 join after 10 minutes, the game starts with them for a 200 Birr pool.'}
+                                                </div>
+                                                <ul className="text-xs sm:text-sm text-white/75 space-y-1.5 mt-1">
                                                     <li className="flex items-start gap-2">
                                                         <span className="text-green-400 font-bold mt-0.5">✓</span>
                                                         <span>{t('step3Tip1')}</span>
@@ -4708,12 +4826,10 @@ export default function App() {
                                                         <span className="text-white font-bold text-sm sm:text-base">{t('step4Title')}</span>
                                                     </div>
                                                 </div>
-                                                <p className="text-white/55 text-xs sm:text-sm leading-relaxed">
-                                                    {language === 'am'
-                                                        ? 'ቁጥርዎ ከወጣ አሸንፈዋል! ሽልማትዎ በቀጥታ ወደ ቦርሳዎ ይሄዳል። ቁጥርዎ ካልወጣ በዚህ ጊዜ አላሸነፉም? ችግር የለም - ሌላ ጨዋታ ይቀላቀሉ እና እንደገና ይሞክሩ!'
-                                                        : 'If your number is drawn, you win! Your prize goes directly to your wallet. Didn\'t win this time? No problem - join another game and try again!'}
+                                                <p className="text-white/65 text-xs sm:text-sm leading-relaxed">
+                                                    {t('step4Desc')}
                                                 </p>
-                                                <ul className="text-xs sm:text-sm text-white/70 space-y-1.5 mt-1">
+                                                <ul className="text-xs sm:text-sm text-white/75 space-y-1.5 mt-1">
                                                     <li className="flex items-start gap-2">
                                                         <span className="text-green-400 font-bold mt-0.5">✓</span>
                                                         <span>{t('step4Tip1')}</span>
@@ -4998,6 +5114,42 @@ export default function App() {
                 </div>
             )}
 
+            {/* Zoomed Telebirr Receipt Guide Modal */}
+            {receiptZoomOpen && (
+                <div
+                    className="fixed inset-0 bg-black/90 z-[80] flex items-center justify-center p-4 backdrop-blur-md animate-[fadeIn_0.2s_ease-out]"
+                    onClick={() => setReceiptZoomOpen(false)}
+                >
+                    <div
+                        className="relative max-w-sm w-full rounded-2xl overflow-hidden border border-gold-500/40 bg-surface-900 shadow-2xl"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="flex items-center justify-between px-4 py-2.5 bg-black/60 border-b border-white/10">
+                            <span className="text-xs font-bold text-gold-400">
+                                {language === 'am' ? 'የቴሌብር ትራንዛክሽን ቁጥር ምሳሌ' : 'Telebirr Transaction Number Example'}
+                            </span>
+                            <button
+                                type="button"
+                                onClick={() => setReceiptZoomOpen(false)}
+                                className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center justify-center transition"
+                            >
+                                ✕
+                            </button>
+                        </div>
+                        <img
+                            src="/telebirr-receipt-guide.jpg"
+                            alt="Telebirr receipt example showing where Transaction Number appears"
+                            className="w-full h-auto block"
+                        />
+                        <div className="px-4 py-2.5 text-[11px] text-white/80 bg-black/60 border-t border-white/10 text-center">
+                            {language === 'am'
+                                ? 'በቀይ የተከበበውን "Transaction Number" ቁጥር ብቻ ይቅዱና ያስገቡ (ለምሳሌ፡ DLH5OHK5Y5)'
+                                : 'Copy only the circled "Transaction Number" (e.g. DLH5OHK5Y5) and paste it to deposit.'}
+                        </div>
+                    </div>
+                </div>
+            )}
+
             {/* Wallet Action Modal */}
             {walletModal.open && (
                 <div className="fixed inset-0 bg-black/85 z-[60] flex flex-col items-center justify-center p-4 backdrop-blur-md animate-[fadeIn_0.2s_ease-out]">
@@ -5011,7 +5163,9 @@ export default function App() {
                         <h2 className="text-xl font-bold text-white mb-1 text-center capitalize">{walletModal.action === 'deposit' ? 'Telebirr Deposit' : 'Withdraw Funds'}</h2>
                         <p className="text-sm text-white/60 mb-6 text-center">
                             {walletModal.action === 'deposit'
-                                ? 'Enter your Telebirr Transaction ID to verify and deposit real money.'
+                                ? (language === 'am'
+                                    ? `እውነተኛ ገንዘብ ለማስገባት የቴሌብር ትራንዛክሽን ቁጥር ያስገቡ (ዝቅተኛ ${systemConfig.minDeposit || 50} ብር እና ከዚያ በላይ)።`
+                                    : `Enter your Telebirr Transaction ID to deposit real money (Min ${systemConfig.minDeposit || 50} Birr and above).`)
                                 : 'Enter the amount you wish to withdraw.'}
                         </p>
 
