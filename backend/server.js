@@ -5,6 +5,14 @@ const path = require('path');
 const fs = require('fs');
 const cors = require('cors');
 const crypto = require('crypto');
+const dns = require('dns');
+const https = require('https');
+const net = require('net');
+
+// Avoid premature 250ms Happy Eyeballs timeouts on multi-IP Cloudflare routes
+if (typeof net.setDefaultAutoSelectFamilyAttemptTimeout === 'function') {
+  net.setDefaultAutoSelectFamilyAttemptTimeout(3000);
+}
 
 const db = require('./src/db');
 const walletLedger = require('./src/walletLedger');
@@ -150,25 +158,102 @@ async function playerMiddleware(req, res, next) {
   }
 }
 
-// fetch() wrapper that aborts after `ms` milliseconds and throws a friendly error
-async function fetchWithTimeout(url, options = {}, ms = 15000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), ms);
+// Resilient IPv4 HTTPS JSON helper (avoids Node undici fetch() Happy Eyeballs 250ms ETIMEDOUT on Cloudflare)
+async function httpsJsonRequest(url, options = {}, ms = 15000, maxAttempts = 2) {
+  const parsed = new URL(url);
+  const method = (options.method || 'GET').toUpperCase();
+  const bodyStr = options.body != null
+    ? (typeof options.body === 'string' ? options.body : JSON.stringify(options.body))
+    : null;
+  const headers = {
+    ...(options.headers || {}),
+    ...(bodyStr != null && !options.headers?.['Content-Length']
+      ? { 'Content-Length': Buffer.byteLength(bodyStr) }
+      : {})
+  };
+
+  let ipv4Addresses = [];
   try {
-    const res = await fetch(url, { ...options, signal: controller.signal });
-    return res;
-  } catch (err) {
-    if (err.name === 'AbortError') {
-      throw new Error('Network request timed out. Please check your connection and try again.');
-    }
-    // Surface a cleaner message for generic socket/connection errors
-    if (err.code === 'ECONNREFUSED' || err.code === 'ENOTFOUND' || err.message?.includes('wsarecv') || err.message?.includes('ETIMEDOUT')) {
-      throw new Error('Could not reach the payment gateway. Please check your internet connection and try again.');
-    }
-    throw err;
-  } finally {
-    clearTimeout(timer);
+    ipv4Addresses = await dns.promises.resolve4(parsed.hostname);
+  } catch {
+    ipv4Addresses = [];
   }
+
+  let lastErr = null;
+  const attempts = Math.max(maxAttempts, Math.min(ipv4Addresses.length, 3) || 1);
+
+  for (let i = 0; i < attempts; i++) {
+    const targetHost = ipv4Addresses.length > 0 ? ipv4Addresses[i % ipv4Addresses.length] : null;
+    try {
+      const result = await new Promise((resolve, reject) => {
+        const req = https.request(
+          {
+            hostname: parsed.hostname,
+            host: targetHost || parsed.hostname,
+            servername: parsed.hostname,
+            port: parsed.port || 443,
+            path: parsed.pathname + parsed.search,
+            method,
+            headers: {
+              Host: parsed.host,
+              ...headers
+            },
+            family: 4,
+            autoSelectFamily: false,
+            timeout: ms
+          },
+          (res) => {
+            let raw = '';
+            res.on('data', (chunk) => { raw += chunk; });
+            res.on('end', () => {
+              let data = null;
+              try {
+                data = raw ? JSON.parse(raw) : {};
+              } catch {
+                data = null;
+              }
+              resolve({
+                ok: res.statusCode >= 200 && res.statusCode < 300,
+                status: res.statusCode,
+                data,
+                raw
+              });
+            });
+          }
+        );
+
+        req.on('timeout', () => {
+          const timeoutErr = new Error('Network request timed out. Please check your connection and try again.');
+          timeoutErr.code = 'ETIMEDOUT';
+          req.destroy(timeoutErr);
+        });
+
+        req.on('error', reject);
+
+        if (bodyStr != null) {
+          req.write(bodyStr);
+        }
+        req.end();
+      });
+
+      return result;
+    } catch (err) {
+      lastErr = err;
+      const retryable = ['ETIMEDOUT', 'ECONNREFUSED', 'ECONNRESET', 'EAI_AGAIN', 'ENOTFOUND'].includes(err.code);
+      if (!retryable || i === attempts - 1) {
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 400));
+    }
+  }
+
+  if (lastErr?.code === 'ETIMEDOUT') {
+    throw new Error('Payment verification gateway timed out. Please try again in a moment.');
+  }
+  if (['ECONNREFUSED', 'ENOTFOUND', 'ECONNRESET', 'EAI_AGAIN'].includes(lastErr?.code) || lastErr?.message?.includes('wsarecv')) {
+    throw new Error('Could not reach the payment verification gateway. Please check your connection and try again.');
+  }
+  throw lastErr || new Error('Payment verification request failed.');
 }
 
 const RECEIVER_INVITE_BONUS = 0.00;
@@ -915,17 +1000,17 @@ app.post('/api/v1/wallet/deposit/telebirr', playerMiddleware, walletLimiter, asy
       throw new Error('Payment gateway configuration error. Please contact support.');
     }
 
-    // 15-second timeout for initial verify request
-    const response = await fetchWithTimeout('https://verify.et/api/verify', {
+    // 15-second timeout for initial verify request via resilient IPv4 HTTPS client
+    const response = await httpsJsonRequest('https://verify.et/api/verify', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'x-api-key': apiKey
       },
       body: JSON.stringify({ reference: rawTxId, bank: 'telebirr' })
-    }, 15000);
+    }, 15000, 3);
 
-    let verifyData = await response.json();
+    let verifyData = response.data || {};
 
     if (!response.ok || verifyData.success === false) {
       throw new Error(verifyData.message || 'Failed to start transaction verification');
@@ -933,7 +1018,7 @@ app.post('/api/v1/wallet/deposit/telebirr', playerMiddleware, walletLimiter, asy
 
     // If API queues the request, we must poll the statusUrl (restricted strictly to https://verify.et)
     if (verifyData.verification && verifyData.verification.processingStatus === 'queued' && verifyData.statusUrl) {
-      let retries = 10;
+      let retries = 15;
       let completed = false;
       const statusUrl = verifyData.statusUrl.startsWith('http')
         ? verifyData.statusUrl
@@ -950,14 +1035,14 @@ app.post('/api/v1/wallet/deposit/telebirr', playerMiddleware, walletLimiter, asy
 
       while (retries > 0 && !completed) {
         await new Promise(r => setTimeout(r, 2000)); // wait 2 seconds between polls
-        const pollRes = await fetchWithTimeout(statusUrl, { headers: { 'x-api-key': apiKey } }, 8000);
-        const pollData = await pollRes.json();
+        const pollRes = await httpsJsonRequest(statusUrl, { headers: { 'x-api-key': apiKey } }, 10000, 2);
+        const pollData = pollRes.data || {};
 
         if (pollData.data && pollData.data.processingStatus === 'completed') {
           verifyData = pollData;
           completed = true;
         } else if (pollData.data && pollData.data.processingStatus === 'failed') {
-          throw new Error('Verification failed internally');
+          throw new Error(pollData.data.errorMessage || pollData.message || 'Verification failed internally');
         }
         retries--;
       }
@@ -968,9 +1053,14 @@ app.post('/api/v1/wallet/deposit/telebirr', playerMiddleware, walletLimiter, asy
     }
 
     const finalResult = verifyData.data && verifyData.data.result ? verifyData.data.result : {};
+    const txStatus = String(finalResult.status || verifyData.data?.status || '').toLowerCase();
+
+    if (txStatus === 'not_found') {
+      throw new Error('Telebirr transaction not found. Please check your Transaction ID and try again.');
+    }
 
     if (verifyData.data && verifyData.data.status !== 'success' && finalResult.status !== 'success' && finalResult.verified !== true) {
-      throw new Error(finalResult.errorMessage || 'Invalid or unverified transaction');
+      throw new Error(finalResult.errorMessage || verifyData.data?.errorMessage || 'Invalid or unverified transaction');
     }
 
     const receiverCheck = verifyTelebirrReceiver(verifyData, cfgMap.TELEBIRR_PHONE, cfgMap.TELEBIRR_NAME);

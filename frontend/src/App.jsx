@@ -2028,6 +2028,10 @@ export default function App() {
                 if (walletModal.action === 'deposit') {
                     showAlert(`Successfully verified and deposited ${data.depositedAmount || 0} ETB!`, 'success');
                 }
+                authFetch(`${API_URL}/api/v1/wallet/transactions?mode=${mode}`)
+                    .then(r => r.json())
+                    .then(txData => setWalletTransactions(Array.isArray(txData) ? txData : []))
+                    .catch(() => {});
             }
         } catch {
             showAlert(`Failed to ${walletModal.action}`, 'error');
